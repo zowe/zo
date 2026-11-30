@@ -253,7 +253,7 @@ function Ensure-Bundle {
     [Net.ServicePointManager]::SecurityProtocol =
       [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
   } catch { }
-  $url = "https://github.com/zowe/zowex/releases/download/$($pin.tag)/$($pin.asset)"
+  $url = "https://github.com/zowe/zo/releases/download/$($pin.tag)/$($pin.asset)"
   Say "zx: bundle not found; downloading $($pin.asset) ($($pin.tag)) to $($script:Pax)"
   New-Dir (Split-Path -Parent $script:Pax)
   $part = "$($script:Pax).part"

@@ -101,7 +101,7 @@ _ensure_bundle(){
     _sha_mismatch "$ZX_PAX" "$got"
     die "delete it to re-download the pinned bundle, or update sha256= in $PIN to deploy this build"
   fi
-  url="https://github.com/zowe/zowex/releases/download/$PIN_TAG/$PIN_ASSET"
+  url="https://github.com/zowe/zo/releases/download/$PIN_TAG/$PIN_ASSET"
   part="$ZX_PAX.part"
   printf 'zx: bundle not found; downloading %s (%s) to %s\n' "$PIN_ASSET" "$PIN_TAG" "$ZX_PAX"
   mkdir -p "$(dirname "$ZX_PAX")"

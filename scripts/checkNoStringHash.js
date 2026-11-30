@@ -18,7 +18,7 @@
 //
 // Integer-keyed hash containers are fine: std::hash<int> is the identity functor.
 //
-// See native/c/compat/README.md and https://github.com/zowe/zowex/issues/871.
+// See native/c/compat/README.md and https://github.com/zowe/zo/issues/871.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -68,7 +68,7 @@ if (findings.length > 0) {
             "level. zo then fails to load with CEE3561S.",
             "",
             "Use std::map / std::set instead (zjson::ObjectMap, ast::ObjMap and plugin::ArgumentMap are",
-            "already ordered). See native/c/compat/README.md and https://github.com/zowe/zowex/issues/871.",
+            "already ordered). See native/c/compat/README.md and https://github.com/zowe/zo/issues/871.",
             "",
         ].join("\n"),
     );
