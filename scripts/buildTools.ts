@@ -1575,7 +1575,7 @@ async function installSwigRelease(connection: Client) {
 interface RunCommandOpts {
     streamOutput?: boolean;
     stepName?: string;
-    suppressError?: boolean;
+    suppressError?: boolean | string[];
     ttyOptions?: PseudoTtyOptions;
 }
 
@@ -1628,9 +1628,16 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                 if (exitCode !== 0) {
                     hasError = true;
                     const fullError = `${error || data}`.trim();
+                    const suppressedCodes = Array.isArray(opts?.suppressError) ? opts.suppressError : [];
+                    if (suppressedCodes.some((code) => new RegExp(`\\b${code}\\b`).test(fullError))) {
+                        if (spinner) stopSpinner(spinner);
+                        console.warn(`Warning: ${fullError}`);
+                        resolve(data);
+                        return;
+                    }
                     if (spinner) stopSpinner(spinner, `\x1b[31m${opts?.stepName ?? "Command"} failed\x1b[0m`);
                     process.exitCode = exitCode;
-                    if (opts?.suppressError) {
+                    if (opts?.suppressError === true) {
                         resolve(data);
                     } else {
                         reject(new Error(fullError));
@@ -1892,6 +1899,8 @@ async function rmdir(connection: Client, sshProfile: IProfile) {
     console.log(
         await runCommandInShell(connection, `rm -rf "$(cd ${deployDirs.root} && pwd -P)"\n`, {
             stepName: "Removing deploy directory",
+            // Ignore EBUSY error when deleting zFS root dir
+            suppressError: ["EDC5114I"],
         }),
     );
     console.log("Removal complete");

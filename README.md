@@ -67,6 +67,9 @@ See the [native readme](./native/README.md) for more details about building the 
 
 ### Quickstart
 
+> [!TIP]
+> To give remote builds their own 500-cylinder filesystem, see [setting up a dedicated zFS at `~/zo-build`](./native/README.md#build-directory-on-a-dedicated-zfs).
+
 Run `npm run z:rebuild` to rebuild server code after editing files in the `native` folder. See [Troubleshooting](./doc/troubleshooting.md) to debug common build issues.
 
 Run `npm run build` to rebuild client code after editing files in the `packages` folder.
