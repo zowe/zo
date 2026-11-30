@@ -179,6 +179,20 @@ links one ABI3 copy of each extension, and writes the wheel to the bindings'
 `dist/`. The npm command downloads it to the project's root `dist/`. The existing
 `make build` workflow remains available.
 
+### Create a `none-any` copy
+
+For a z/OS-only index requiring generic tags, run locally with Python 3 and
+`wheel>=0.45.1`:
+
+```sh
+npm run z:python:wheel:compat -- /path/to/zo-1.0.2-cp311-abi3-os390_29_00_3932.zos.whl
+```
+
+This writes a `py3-none-any` wheel and checksum to `dist/compat/`
+(`--outdir` overrides), preserving the original and minimum Python version.
+The copy still requires GIL-enabled IBM CPython on z/OS and is excluded from
+normal releases and PR uploads.
+
 ### Verify the installed wheel
 
 For each target interpreter, the runner creates a fresh venv and stages tests in

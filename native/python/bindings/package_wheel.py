@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Build one z/OS ABI3 wheel using the configured Python baseline."""
+"""Build a z/OS ABI3 wheel or create an opt-in none-any copy."""
 
 import argparse
+from email.parser import BytesParser
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -129,6 +132,38 @@ def assemble_wheel(base, release):
     return destination
 
 
+def create_none_any_wheel(source, outdir):
+    """Retag an ABI3 wheel for package indexes restricted to z/OS consumers."""
+    from wheel.cli.tags import tags
+    from wheel.wheelfile import WheelFile
+
+    source = source.resolve(strict=True)
+    with WheelFile(source) as archive:
+        platforms = archive.parsed_filename.group("plat").split(".")
+        if (archive.parsed_filename.group("abi") != "abi3"
+                or not archive.parsed_filename.group("pyver").startswith("cp3")
+                or not all(platform == "zos" or platform.startswith("os390_") for platform in platforms)):
+            raise ValueError("Expected a CPython z/OS ABI3 wheel")
+        metadata = BytesParser().parsebytes(archive.read(f"{archive.dist_info_path}/METADATA"))
+        if not metadata.get("Requires-Python"):
+            raise ValueError("The input wheel must declare Requires-Python to preserve its minimum version")
+
+    outdir = outdir.resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".retag-", dir=outdir) as work:
+        staged = Path(work) / source.name
+        shutil.copyfile(source, staged)
+        filename = tags(str(staged), python_tags="py3", abi_tags="none", platform_tags="any")
+        retagged = Path(work) / filename
+        digest = hashlib.sha256(retagged.read_bytes()).hexdigest()
+        checksum = retagged.with_name(filename + ".sha256")
+        checksum.write_text(f"{digest}  {filename}\n", encoding="utf-8")
+        destination = outdir / filename
+        retagged.replace(destination)
+        checksum.replace(outdir / checksum.name)
+    return destination
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
@@ -136,7 +171,10 @@ def main():
                        help="Prepare the build from JSON settings on stdin (used by buildTools)")
     modes.add_argument("--probe-runtime", action="store_true",
                        help="Print this interpreter's runtime metadata as JSON")
-    parser.add_argument("--outdir", default="dist")
+    modes.add_argument("--none-any", type=Path,
+                       help="Create a py3-none-any copy of an existing z/OS ABI3 wheel without rebuilding")
+    parser.add_argument("--outdir", type=Path,
+                        help="Output directory (default: dist, or dist/compat for --none-any)")
     parser.add_argument("--license-file", type=Path, default=Path(__file__).resolve().parents[3] / "LICENSE")
     parser.add_argument("--runtime", type=parse_runtime, action="append", default=[],
                         help="Legacy option; additional side decks are no longer needed for ABI3")
@@ -145,6 +183,14 @@ def main():
     args = parser.parse_args()
     if args.probe_runtime:
         print(json.dumps(probe_runtime()))
+        return
+    if args.none_any:
+        try:
+            wheel = create_none_any_wheel(args.none_any, args.outdir or Path("dist/compat"))
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        print(f"Created z/OS-only none-any wheel: {wheel}")
+        print(f"Checksum: {wheel}.sha256")
         return
     if (sys.platform not in ("zos", "os390") or sys.implementation.name != "cpython"
             or sys.version_info.major != 3 or sysconfig.get_config_var("Py_GIL_DISABLED")):
@@ -164,7 +210,7 @@ def main():
         print("Additional --runtime side decks are unnecessary for the ABI3 wheel", flush=True)
     bindings = Path(__file__).resolve().parent
     os.chdir(bindings)
-    args.outdir = Path(args.outdir).resolve()
+    args.outdir = (args.outdir or Path("dist")).resolve()
     args.license_file = args.license_file.resolve()
     env = os.environ.copy()
     env["ZBIND_ABI3"] = "1"
