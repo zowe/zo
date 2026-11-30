@@ -217,7 +217,7 @@ void zjb_tests()
       Expect(content.find('\n') != std::string::npos).ToBe(true);
     });
 
-    // https://github.com/zowe/zowex/issues/641
+    // https://github.com/zowe/zo/issues/641
     xit("should be able to list and view SYSOUT files for INPUT jobs", [&]() -> void
     {
       ZJB zjb = {0};

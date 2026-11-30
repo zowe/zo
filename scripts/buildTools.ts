@@ -44,7 +44,7 @@ const TARBALL = path.resolve(__dirname, "../dist/zbind_bin_dist.tar.gz");
 
 // Precompiled SWIG binary for z/OS, published to the zowex releases used as a
 // persistent host for dev artifacts (see RELEASE_TAG above).
-const SWIG_RELEASE_URL = "https://github.com/zowe/zowex/releases/download/py-bindings-dev/swig-4.4.1.pax.Z";
+const SWIG_RELEASE_URL = "https://github.com/zowe/zo/releases/download/py-bindings-dev/swig-4.4.1.pax.Z";
 const SWIG_RELEASE_SHA256 = "024ae42af6c1210e6c67b0dd2dc18372a97430eb3e36f6461de9343005d0f96e";
 
 /** Runs `gh` with the given args, returning trimmed stdout. */
