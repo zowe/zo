@@ -1194,59 +1194,18 @@ function quoteWheelShell(value: string): string {
 
 async function buildPythonWheel(connection: Client, config: IConfig): Promise<void> {
     const root = path.resolve(__dirname, "..");
-    const pythonEnv = { ...config.pythonEnv };
-    if (process.env.ZPY_PYTHON_ROOT) pythonEnv.ZPY_PYTHON_ROOT = process.env.ZPY_PYTHON_ROOT;
-    const run = (command: string, input?: string): Promise<string> => {
-        const profile = `/tmp/zbind-profile-${crypto.randomUUID()}`;
-        const initialize = `umask 077
-sed '/exec .*[/]bin[/]bash/d' "$HOME/.profile" > ${quoteWheelShell(profile)}
-. ${quoteWheelShell(profile)} > /dev/null 2>&1
-profile_status=$?
-rm -f ${quoteWheelShell(profile)}
-test "$profile_status" -eq 0 || exit "$profile_status"
-{
-${preBuildCmd || ":"}
-} >&2
-`;
-        return new Promise((resolve, reject) => {
-            connection.exec(initialize + command, (err, stream) => {
-                if (err) return reject(err);
-                let stdout = "";
-                let stderr = "";
-                stream.on("data", (data: Buffer) => {
-                    stdout += data.toString();
-                });
-                stream.stderr.on("data", (data: Buffer) => {
-                    stderr += data.toString();
-                });
-                stream.on("error", reject);
-                stream.on("close", (code: number) => {
-                    if (code === 0) resolve(stdout);
-                    else
-                        reject(
-                            new Error(
-                                `Python wheel command failed (${code}):\n${stdout}\n${stderr}`.replace(
-                                    /https?:\/\/[^\s/]+@/g,
-                                    "https://[redacted]@",
-                                ),
-                            ),
-                        );
-                });
-                stream.end(input ?? "");
-            });
-        });
-    };
-    // Resolve deployDir using the SSH login directory, as the other build commands do.
-    const remoteRoot = (await run(`cd ${quoteWheelShell(config.deployDir)} && pwd -P`)).trim();
-    const home = (await run('printf "%s" "$HOME"')).trim();
-    const expandHome = (value: string) => value.replace(/^~(?=\/|$)/, home);
-    const pythonRoot = expandHome(pythonEnv.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/v3r11/pyz").replace(/\/$/, "");
-    const python = `${pythonRoot}/bin/python`;
-    if (!remoteRoot.startsWith("/") || !python.startsWith("/")) {
-        throw new Error("Wheel deployment and Python paths must resolve to absolute USS paths");
+    const run = (command: string) =>
+        runCommandInShell(connection, command, { stepName: "Python wheel command", streamOutput: false });
+    const lastLine = (output: string) => output.trimEnd().split("\n").at(-1)?.trim() ?? "";
+    const pythonRoot =
+        process.env.ZPY_PYTHON_ROOT || (config.pythonEnv?.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/v3r11/pyz");
+    const pythonPath = `${pythonRoot.replace(/\/$/, "")}/bin/python`;
+    if (!pythonPath.startsWith("/") && !pythonPath.startsWith("~/")) {
+        throw new Error("ZPY_PYTHON_ROOT must be an absolute USS path or start with ~/");
     }
-    const stage = `${remoteRoot}/.python-wheel-${crypto.randomUUID()}`;
-    const pythonCommand = (source: string) => `${quoteWheelShell(python)} -c ${quoteWheelShell(source)}`;
+    const python = pythonPath.startsWith("~/")
+        ? `"$HOME"${quoteWheelShell(pythonPath.slice(1))}`
+        : quoteWheelShell(pythonPath);
     const tracked = childProcess
         .execFileSync("git", ["ls-files", "-z", "--", "native/c", "native/asmmac"], { cwd: root, encoding: "utf8" })
         .split("\0")
@@ -1269,11 +1228,11 @@ ${preBuildCmd || ":"}
         "LICENSE",
         "package.json",
     ];
-    let staged = false;
+    console.log("Staging current sources for the Python wheel...");
+    const deployDir = (config.deployDir || ".").replace(/^-/, "./-").replace(/\/+$/, "");
+    const stage = `${deployDir}/.python-wheel-${crypto.randomUUID()}`;
+    await run(`mkdir ${quoteWheelShell(stage)}`);
     try {
-        console.log("Staging current sources for the Python wheel...");
-        await run(`mkdir ${quoteWheelShell(stage)}`);
-        staged = true;
         const directories = [...new Set(files.map((file) => path.posix.dirname(`${stage}/${file}`)))];
         await run(`mkdir -p ${directories.map(quoteWheelShell).join(" ")}`);
         const sftp = await new Promise<SFTPWrapper>((resolve, reject) =>
@@ -1291,16 +1250,11 @@ ${preBuildCmd || ":"}
             sftp.end();
         }
         await run(`chtag -R -t -c IBM-1047 ${quoteWheelShell(stage)}`);
-        await run(
-            `cp -R ${quoteWheelShell(`${remoteRoot}/c/chdsect`)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`,
-        );
+        const headers = `${deployDir}/c/chdsect`;
+        await run(`cp -R ${quoteWheelShell(headers)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`);
         console.log("Building the ABI3 wheel with the selected IBM Python installation...");
         const buildOutput = await run(
-            `${quoteWheelShell(python)} ${quoteWheelShell(`${stage}/${bindings}/package_wheel.py`)} --build-from-stdin`,
-            JSON.stringify({
-                python,
-                indexUrl: process.env.PIP_INDEX_URL,
-            }),
+            `${python} ${quoteWheelShell(`${stage}/${bindings}/package_wheel.py`)} --prepare-build`,
         );
         for (const line of buildOutput.split(/\r?\n/)) {
             if (line.startsWith("Wheel build runtime: ")) {
@@ -1308,8 +1262,10 @@ ${preBuildCmd || ":"}
             }
         }
         const result = JSON.parse(
-            await run(
-                `${pythonCommand(pythonWheelDownloadSource)} ${quoteWheelShell(`${stage}/native/python/bindings/dist`)}`,
+            lastLine(
+                await run(
+                    `${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(`${stage}/${bindings}/dist`)}`,
+                ),
             ),
         ) as {
             name: string;
@@ -1334,7 +1290,7 @@ ${preBuildCmd || ":"}
         fs.writeFileSync(`${file}.sha256`, `${result.sha256}  ${result.name}\n`);
         console.log(`Downloaded ${path.relative(root, file)}\nSHA-256: ${result.sha256}`);
     } finally {
-        if (staged) await run(`rm -rf ${quoteWheelShell(stage)}`);
+        await run(`rm -rf ${quoteWheelShell(stage)}`);
     }
 }
 
@@ -1564,28 +1520,29 @@ async function installSwigRelease(connection: Client) {
 }
 
 interface RunCommandOpts {
-    streamOutput?: boolean;
     stepName?: string;
+    streamOutput?: boolean;
     suppressError?: boolean | string[];
     ttyOptions?: PseudoTtyOptions;
 }
 
 async function runCommandInShell(connection: Client, command: string, opts?: RunCommandOpts) {
-    if (preBuildCmd) {
-        command = `${preBuildCmd}\n${command}`;
-    }
+    const redact = (text: string) => text.replace(/https?:\/\/[^\s/]+@/g, "https://[redacted]@");
     // For multi-line commands, show only the first line in the spinner
     const firstLine = command.trim().split("\n")[0];
     const spinnerText = opts?.stepName ?? (command.includes("\n") ? `$ ${firstLine}...` : `$ ${command.trim()}`);
     const spinner = opts?.streamOutput ? null : startSpinner(spinnerText);
+    const script = preBuildCmd ? `${preBuildCmd}\n${command}` : command;
+    const streamStderr = opts?.streamOutput ?? DEBUG_MODE();
     return new Promise<string>((resolve, reject) => {
         let data = "";
         let error = "";
         let hasError = false;
         const cb: ClientCallback = (err, stream) => {
             if (err) {
-                if (spinner) stopSpinner(spinner, `Error: ${err.message}`);
-                reject(err);
+                const message = redact(err.message);
+                if (spinner) stopSpinner(spinner, `Error: ${message}`);
+                reject(new Error(message));
                 return;
             }
             stream.on("close", () => {
@@ -1595,8 +1552,8 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                 if (!hasError) {
                     // Print any stderr output (warnings) that wasn't already streamed live
                     const trimmedError = error.trim();
-                    if (trimmedError.length > 0 && !opts?.streamOutput && !DEBUG_MODE()) {
-                        process.stderr.write(`${trimmedError}\n`);
+                    if (trimmedError.length > 0 && !streamStderr) {
+                        process.stderr.write(`${redact(trimmedError)}\n`);
                     }
                     resolve(data);
                 }
@@ -1611,14 +1568,19 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
             stream.stderr.on("data", (err: Buffer) => {
                 const errOutput = err.toString();
                 error += errOutput;
-                if (opts?.streamOutput || DEBUG_MODE()) {
+                if (streamStderr) {
                     process.stderr.write(errOutput);
                 }
+            });
+            stream.on("error", (err: Error) => {
+                hasError = true;
+                if (spinner) stopSpinner(spinner);
+                reject(new Error(redact(err.message)));
             });
             stream.on("exit", (exitCode: number) => {
                 if (exitCode !== 0) {
                     hasError = true;
-                    const fullError = `${error || data}`.trim();
+                    const fullError = redact((error || data).trim());
                     const suppressedCodes = Array.isArray(opts?.suppressError) ? opts.suppressError : [];
                     if (suppressedCodes.some((code) => new RegExp(`\\b${code}\\b`).test(fullError))) {
                         if (spinner) stopSpinner(spinner);
@@ -1631,11 +1593,11 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                     if (opts?.suppressError === true) {
                         resolve(data);
                     } else {
-                        reject(new Error(fullError));
+                        reject(new Error(fullError || `${opts?.stepName ?? "Command"} failed (${exitCode})`));
                     }
                 }
             });
-            stream.end(`${command}\nexit $?\n`);
+            stream.end(`${script}\nexit $?\n`);
         };
         connection.shell(opts?.ttyOptions ?? false, cb);
     });

@@ -4,7 +4,6 @@
 import argparse
 from email.parser import BytesParser
 import hashlib
-import json
 import os
 from pathlib import Path
 import re
@@ -22,45 +21,13 @@ from package_metadata import PYTHON_MIN_VERSION, PYTHON_VERSION, PYTHON_TAG, val
 MODULES = ("zusf_py", "zds_py", "zjb_py", "zkr_py")
 
 
-def parse_runtime(value):
-    tag, separator, path = value.partition("=")
-    if not separator or tag not in {"cp313", "cp314"} or not Path(path).is_file():
-        raise argparse.ArgumentTypeError("Expected cp313/cp314=/existing/python/side-deck.x")
-    return tag, str(Path(path).resolve())
-
-
-def probe_runtime():
-    return {"version": sysconfig.get_python_version(), "dll": sysconfig.get_config_var("LDLIBRARY")}
-
-
-def decode_json(raw):
-    return json.loads(raw.decode("utf-8" if raw.startswith(b"{") else "cp1047"))
-
-
-def probe_build_runtime(config, env):
-    """Only one interpreter meeting the ABI3 baseline is required."""
-    executable = Path(config["python"]).resolve()
-    if not executable.is_file():
-        raise RuntimeError(f"Build Python not found: {executable}")
-    result = subprocess.check_output([str(executable), str(Path(__file__).resolve()),
-                                      "--probe-runtime"], env=env)
-    runtime = decode_json(result)
-    validate_build_python(runtime["version"])
-    print(f"Wheel build runtime: {runtime['version']} (ABI3 baseline: {PYTHON_VERSION})", flush=True)
-    return runtime
-
-
-def build_from_stdin():
+def prepare_build():
     """Prepare an isolated build venv and invoke the normal Makefile wheel target."""
-    config = decode_json(sys.stdin.buffer.read())
     bindings = Path(__file__).resolve().parent
     root = bindings.parents[2]
-    env = os.environ.copy()
-    if config.get("indexUrl"):
-        env["PIP_INDEX_URL"] = config["indexUrl"]
-    probe_build_runtime(config, env)
+    print(f"Wheel build runtime: {sysconfig.get_python_version()} (ABI3 baseline: {PYTHON_VERSION})", flush=True)
     venv = root / "build-venv"
-    subprocess.run([str(Path(config["python"]).resolve()), "-m", "venv", str(venv)], env=env, check=True)
+    subprocess.run([str(Path(sys.executable).resolve()), "-m", "venv", str(venv)], check=True)
     python = str(venv / "bin/python")
     requirements = root / "requirements-utf8.txt"
     with requirements.open("wb") as output:
@@ -68,9 +35,9 @@ def build_from_stdin():
                         str(bindings / "requirements-build.txt")], stdout=output, check=True)
     subprocess.run(["chtag", "-t", "-c", "UTF-8", str(requirements)], check=True)
     subprocess.run([python, "-m", "pip", "install", "--quiet", "-r", str(requirements)],
-                   env=env, stdin=subprocess.DEVNULL, check=True)
+                   stdin=subprocess.DEVNULL, check=True)
     subprocess.run(["make", "wheel", "PYTHON=" + python],
-                   cwd=bindings, env=env, stdin=subprocess.DEVNULL, check=True)
+                   cwd=bindings, stdin=subprocess.DEVNULL, check=True)
 
 
 def wheel_platforms(override=None):
@@ -86,8 +53,6 @@ def assemble_wheel(base, release):
     from wheel.wheelfile import WheelFile
 
     platforms, outdir = wheel_platforms(release.platform), release.outdir
-    runtime = probe_runtime()
-    validate_build_python(runtime["version"])
     if base.name.split("-")[-3:-1] != [PYTHON_TAG, "abi3"]:
         raise RuntimeError("The base wheel must match the configured ABI3 baseline")
     distribution, version = base.name.split("-")[:2]
@@ -101,7 +66,7 @@ def assemble_wheel(base, release):
                 target.writestr(name, source.read(name))
         loader = subprocess.check_output(["iconv", "-f", "IBM-1047", "-t", "UTF-8",
                                           "_zbind_loader.py"]).decode("utf-8")
-        library = runtime["dll"]
+        library = sysconfig.get_config_var("LDLIBRARY")
         if not library or library in (".", "..") or Path(library).name != library:
             raise RuntimeError("Cannot record the linking interpreter's Python DLL name")
         build_metadata = {"PYTHON_DLL": library, "PYTHON_MIN_VERSION": PYTHON_MIN_VERSION}
@@ -167,23 +132,16 @@ def create_none_any_wheel(source, outdir):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
-    modes.add_argument("--build-from-stdin", action="store_true",
-                       help="Prepare the build from JSON settings on stdin (used by buildTools)")
-    modes.add_argument("--probe-runtime", action="store_true",
-                       help="Print this interpreter's runtime metadata as JSON")
+    modes.add_argument("--prepare-build", action="store_true",
+                       help="Set up an isolated build environment and run make wheel")
     modes.add_argument("--none-any", type=Path,
                        help="Create a py3-none-any copy of an existing z/OS ABI3 wheel without rebuilding")
     parser.add_argument("--outdir", type=Path,
                         help="Output directory (default: dist, or dist/compat for --none-any)")
     parser.add_argument("--license-file", type=Path, default=Path(__file__).resolve().parents[3] / "LICENSE")
-    parser.add_argument("--runtime", type=parse_runtime, action="append", default=[],
-                        help="Legacy option; additional side decks are no longer needed for ABI3")
     parser.add_argument("--platform",
                         help="Override the build-platform and zos tags; separate multiple tags with dots")
     args = parser.parse_args()
-    if args.probe_runtime:
-        print(json.dumps(probe_runtime()))
-        return
     if args.none_any:
         try:
             wheel = create_none_any_wheel(args.none_any, args.outdir or Path("dist/compat"))
@@ -199,15 +157,11 @@ def main():
         validate_build_python(sysconfig.get_python_version())
     except RuntimeError as error:
         parser.error(str(error))
-    if args.build_from_stdin:
-        build_from_stdin()
+    if args.prepare_build:
+        prepare_build()
         return
     if not args.license_file.is_file():
         parser.error("License file is missing; use --license-file for a deployment without the repo root")
-    if len(dict(args.runtime)) != len(args.runtime):
-        parser.error("Each extra runtime must be unique")
-    if args.runtime:
-        print("Additional --runtime side decks are unnecessary for the ABI3 wheel", flush=True)
     bindings = Path(__file__).resolve().parent
     os.chdir(bindings)
     args.outdir = (args.outdir or Path("dist")).resolve()

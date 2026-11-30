@@ -122,8 +122,8 @@ Generated native headers must already exist in the remote deployment's `c/chdsec
 
 The command is implemented in `scripts/buildTools.ts` and uses the active
 `config.yaml` profile's `sshProfile`, `deployDir`, and `preBuildCmd`, including
-`--profile=<name>` selection. It invokes `package_wheel.py --build-from-stdin`
-for runtime discovery, build-venv setup, dependency installation, and the normal
+`--profile=<name>` selection. It invokes `package_wheel.py --prepare-build`
+for build-venv setup, dependency installation, and the normal
 `make wheel` target. Configure Python locations under that profile:
 
 ```yaml
@@ -142,12 +142,8 @@ You can also select the installation for one invocation:
 ZPY_PYTHON_ROOT=/path/to/build-python/installation npm run z:python:wheel
 ```
 
-A missing build interpreter, unsupported Python, or failed runtime probe still
-fails the build.
-
-If `PIP_INDEX_URL` is set locally, it is passed through SSH input to pip without
-putting its credentials in command arguments; otherwise the remote profile's
-index is used.
+For a custom pip index, export `PIP_INDEX_URL` in `preBuildCmd` or in the remote
+shell profile.
 
 ### Build manually on z/OS
 
@@ -167,8 +163,7 @@ make wheel PYTHON=wheel-build-venv/bin/python
 ```
 
 The default platform tags combine the build platform and `zos`; `--platform`
-remains available for an explicit override. Legacy `--runtime` arguments remain
-accepted, but no additional native copies are linked. For deployments without the repository root, pass
+remains available for an explicit override. For deployments without the repository root, pass
 `--license-file /path/to/LICENSE` in `WHEEL_ARGS`.
 The build also needs the release `package.json` at the repository root or beside
 the deployed `c/` and `python/` directories; the npm wheel command stages it

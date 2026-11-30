@@ -1,10 +1,12 @@
-"""Test baseline-interpreter discovery and ABI3 wheel assembly without z/OS."""
+"""Test ABI3 build validation and wheel packaging without z/OS."""
 
-import importlib.util
+from contextlib import ExitStack, redirect_stderr
 from email.parser import BytesParser
 import hashlib
+import importlib.util
+import io
 from pathlib import Path
-import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -19,55 +21,35 @@ spec.loader.exec_module(package_wheel)
 from package_metadata import PYTHON_MIN_VERSION, PYTHON_VERSION, PYTHON_TAG
 
 
-class RuntimeSelectionTests(unittest.TestCase):
+class BuildPythonTests(unittest.TestCase):
     def setUp(self):
-        self.temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temporary.cleanup)
-        self.config = {"python": str(Path(self.temporary.name) / f"python{PYTHON_VERSION}")}
-        Path(self.config["python"]).touch()
-        self.probe = patch.object(package_wheel.subprocess, "check_output", side_effect=self.runtime_metadata)
-        self.mock_probe = self.probe.start()
-        self.addCleanup(self.probe.stop)
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.object(sys, "argv", ["package_wheel.py", "--prepare-build"]))
+        stack.enter_context(patch.object(sys, "platform", "zos"))
+        stack.enter_context(patch.object(package_wheel.sysconfig, "get_config_var", return_value=None))
+        self.build = stack.enter_context(patch.object(package_wheel, "prepare_build"))
 
-    @staticmethod
-    def runtime_metadata(command, **kwargs):
-        version = Path(command[0]).name.removeprefix("python")
-        return package_wheel.json.dumps({"version": version, "dll": f"libpython{version}.so"}).encode()
-
-    def test_only_the_build_interpreter_is_required(self):
-        runtime = package_wheel.probe_build_runtime(self.config, {})
-        self.assertEqual(runtime["version"], PYTHON_VERSION)
-        self.mock_probe.assert_called_once()
-
-    def test_ci_requires_the_selected_build_interpreter(self):
-        Path(self.config["python"]).unlink()
-        with self.assertRaisesRegex(RuntimeError, "Build Python not found"):
-            package_wheel.probe_build_runtime(self.config, {})
-
-    def test_ci_accepts_newer_build_python(self):
-        self.mock_probe.side_effect = None
+    def test_accepts_baseline_and_newer_build_python(self):
         major, minor = PYTHON_MIN_VERSION
-        newer = f"{major}.{minor + 1}"
-        self.mock_probe.return_value = package_wheel.json.dumps({"version": newer}).encode()
-        self.assertEqual(package_wheel.probe_build_runtime(self.config, {})["version"], newer)
+        for version in (PYTHON_VERSION, f"{major}.{minor + 1}"):
+            with self.subTest(version=version), \
+                    patch.object(package_wheel.sysconfig, "get_python_version", return_value=version):
+                self.build.reset_mock()
+                package_wheel.main()
+                self.build.assert_called_once_with()
 
-    def test_ci_rejects_older_build_python(self):
-        self.mock_probe.side_effect = None
+    def test_rejects_build_python_outside_the_abi3_range(self):
         major, minor = PYTHON_MIN_VERSION
-        self.mock_probe.return_value = package_wheel.json.dumps({"version": f"{major}.{minor - 2}"}).encode()
-        with self.assertRaisesRegex(RuntimeError, "Expected build Python"):
-            package_wheel.probe_build_runtime(self.config, {})
-
-    def test_ci_rejects_a_different_python_major_version(self):
-        self.mock_probe.side_effect = None
-        self.mock_probe.return_value = package_wheel.json.dumps({"version": f"{PYTHON_MIN_VERSION[0] + 1}.0"}).encode()
-        with self.assertRaisesRegex(RuntimeError, "Expected build Python"):
-            package_wheel.probe_build_runtime(self.config, {})
-
-    def test_ci_propagates_probe_failure(self):
-        self.mock_probe.side_effect = subprocess.CalledProcessError(1, self.config["python"])
-        with self.assertRaises(subprocess.CalledProcessError):
-            package_wheel.probe_build_runtime(self.config, {})
+        for version in (f"{major}.{minor - 1}", f"{major + 1}.0"):
+            with self.subTest(version=version), \
+                    patch.object(package_wheel.sysconfig, "get_python_version", return_value=version), \
+                    redirect_stderr(io.StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    package_wheel.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("Expected build Python", stderr.getvalue())
+                self.build.assert_not_called()
 
 
 class WheelAssemblyTests(unittest.TestCase):
@@ -89,7 +71,7 @@ class WheelAssemblyTests(unittest.TestCase):
         options = SimpleNamespace(platform=None, outdir=root / "out", license_file=root / "LICENSE")
         loader = Path(package_wheel.__file__).with_name("_zbind_loader.py").read_bytes()
         with patch.object(package_wheel.sysconfig, "get_platform", return_value="os390-29.00-3932"), \
-                patch.object(package_wheel, "probe_runtime", return_value={"version": version, "dll": f"libpython{version}.so"}), \
+                patch.object(package_wheel.sysconfig, "get_config_var", return_value=f"libpython{version}.so"), \
                 patch.object(package_wheel.subprocess, "check_output", side_effect=[loader, b"EPL-2.0"]), \
                 patch.object(package_wheel.subprocess, "run"):
             wheel = package_wheel.assemble_wheel(base, options)
@@ -113,12 +95,10 @@ class WheelAssemblyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             major, minor = PYTHON_MIN_VERSION
-            newer = f"{major}.{minor + 1}"
             base = root / f"zo-1.0.2-cp{major}{minor + 1}-abi3-zos.whl"
             options = SimpleNamespace(platform="zos", outdir=root / "out")
-            with patch.object(package_wheel, "probe_runtime", return_value={"version": newer}):
-                with self.assertRaisesRegex(RuntimeError, "must match the configured ABI3 baseline"):
-                    package_wheel.assemble_wheel(base, options)
+            with self.assertRaisesRegex(RuntimeError, "must match the configured ABI3 baseline"):
+                package_wheel.assemble_wheel(base, options)
             self.assertFalse(options.outdir.exists())
 
     def test_invalid_platform_override_is_rejected(self):
