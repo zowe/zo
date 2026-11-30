@@ -12,7 +12,7 @@ Install the package from NPM in your project:
 npm install @zowe/zowex-for-zowe-sdk
 ```
 
-Or install from a tarball available on [GitHub releases](https://github.com/zowe/zowex/releases):
+Or install from a tarball available on [GitHub releases](https://github.com/zowe/zo/releases):
 
 ```bash
 npm install zowe-zowex-for-zowe-sdk-*.tgz

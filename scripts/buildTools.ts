@@ -44,7 +44,7 @@ const TARBALL = path.resolve(__dirname, "../dist/zbind_bin_dist.tar.gz");
 
 // Precompiled SWIG binary for z/OS, published to the zowex releases used as a
 // persistent host for dev artifacts (see RELEASE_TAG above).
-const SWIG_RELEASE_URL = "https://github.com/zowe/zowex/releases/download/py-bindings-dev/swig-4.4.1.pax.Z";
+const SWIG_RELEASE_URL = "https://github.com/zowe/zo/releases/download/py-bindings-dev/swig-4.4.1.pax.Z";
 const SWIG_RELEASE_SHA256 = "024ae42af6c1210e6c67b0dd2dc18372a97430eb3e36f6461de9343005d0f96e";
 
 /** Runs `gh` with the given args, returning trimmed stdout. */
@@ -1575,7 +1575,7 @@ async function installSwigRelease(connection: Client) {
 interface RunCommandOpts {
     streamOutput?: boolean;
     stepName?: string;
-    suppressError?: boolean;
+    suppressError?: boolean | string[];
     ttyOptions?: PseudoTtyOptions;
 }
 
@@ -1628,9 +1628,16 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                 if (exitCode !== 0) {
                     hasError = true;
                     const fullError = `${error || data}`.trim();
+                    const suppressedCodes = Array.isArray(opts?.suppressError) ? opts.suppressError : [];
+                    if (suppressedCodes.some((code) => new RegExp(`\\b${code}\\b`).test(fullError))) {
+                        if (spinner) stopSpinner(spinner);
+                        console.warn(`Warning: ${fullError}`);
+                        resolve(data);
+                        return;
+                    }
                     if (spinner) stopSpinner(spinner, `\x1b[31m${opts?.stepName ?? "Command"} failed\x1b[0m`);
                     process.exitCode = exitCode;
-                    if (opts?.suppressError) {
+                    if (opts?.suppressError === true) {
                         resolve(data);
                     } else {
                         reject(new Error(fullError));
@@ -1892,6 +1899,8 @@ async function rmdir(connection: Client, sshProfile: IProfile) {
     console.log(
         await runCommandInShell(connection, `rm -rf "$(cd ${deployDirs.root} && pwd -P)"\n`, {
             stepName: "Removing deploy directory",
+            // Ignore EBUSY error when deleting zFS root dir
+            suppressError: ["EDC5114I"],
         }),
     );
     console.log("Removal complete");

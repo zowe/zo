@@ -40,7 +40,7 @@ Do this at the very start of every session, before the first `zx`/`$zx` call —
 **Local prereqs (bash):** `ssh`, `sftp`, `jq`, `base64`, bash ≥3.2, `curl` or `wget`, and `sha256sum`/`shasum`/`openssl` (bundle verification). Run `.agents/skills/zo-ssh/zx check` to verify. (`jq` is the only one not stock on macOS — if it's missing, ask the user to install it via their package manager, e.g. Homebrew on macOS, before continuing.)
 **Local prereqs (Windows):** `ssh` + `sftp` (the Windows OpenSSH Client feature) and Windows PowerShell 5.1 or newer. No `jq`/`base64`/`curl` needed — `zx.ps1` does JSON, base64, and downloads in-process. Run `.agents\skills\zo-ssh\zx.ps1 check` to verify.
 **Remote prereqs:** SSH login + a writable USS directory. The `zo` binary is self-contained.
-**Bundle:** `zx deploy` auto-downloads the server bundle pinned in [bundle.pin](bundle.pin) (release `tag`, `asset` name, and `sha256`) from [github.com/zowe/zowex/releases](https://github.com/zowe/zowex/releases) if it isn't found locally. Default save path is `~/.local/share/zx/server.pax.Z` (`%LOCALAPPDATA%\zx\server.pax.Z` on Windows) — always user-writable, works whether the helper is run directly or via PATH. **Every deploy checks the bundle's SHA-256 against `bundle.pin`** — whether it was just downloaded, cached from an earlier run, or supplied via `ZX_PAX` — and refuses to upload on a mismatch. To deploy a different release or a local build, update `bundle.pin` (and set `ZX_PAX` for a local file); never skip the check.
+**Bundle:** `zx deploy` auto-downloads the server bundle pinned in [bundle.pin](bundle.pin) (release `tag`, `asset` name, and `sha256`) from [github.com/zowe/zo/releases](https://github.com/zowe/zo/releases) if it isn't found locally. Default save path is `~/.local/share/zx/server.pax.Z` (`%LOCALAPPDATA%\zx\server.pax.Z` on Windows) — always user-writable, works whether the helper is run directly or via PATH. **Every deploy checks the bundle's SHA-256 against `bundle.pin`** — whether it was just downloaded, cached from an earlier run, or supplied via `ZX_PAX` — and refuses to upload on a mismatch. To deploy a different release or a local build, update `bundle.pin` (and set `ZX_PAX` for a local file); never skip the check.
 
 ---
 
@@ -77,7 +77,7 @@ zx deploy user@host [/remote/dir]
 ```
 
 If `server.pax.Z` isn't present locally, `zx deploy` will:
-1. Download `https://github.com/zowe/zowex/releases/download/<tag>/<asset>` using the values in [bundle.pin](bundle.pin)
+1. Download `https://github.com/zowe/zo/releases/download/<tag>/<asset>` using the values in [bundle.pin](bundle.pin)
 2. Verify its SHA-256 against the pinned `sha256` — on a mismatch the download is deleted and deploy stops
 3. Continue with the normal sftp → unpax → verify flow
 

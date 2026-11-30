@@ -40,7 +40,7 @@ Services Planning*.
 Steps:
 
 1. **Obtain the binary.** `zo` ships inside the release `server.pax.Z`
-   from [GitHub releases](https://github.com/zowe/zowex/releases) (the release
+   from [GitHub releases](https://github.com/zowe/zo/releases) (the release
    pax contains both `zo` and `zoa`; the SDK-embedded pax contains only
    `zo`). Or build from source: `npm run z:rebuild` produces both in
    `c/build-out` with the extended attributes already set.

@@ -19,7 +19,7 @@ profiles:
     # hostFingerprint: "SHA256:<base64-fingerprint>"
 
     # USS directory on z/OS where native code is built
-    deployDir: ~/zowex
+    deployDir: ~/zo-build
 
     # Python wheel runtime locations. Local ZPY_* environment variables override these.
     # Default root: /usr/lpp/IBM/cyp/; expects v3r{11,13,14}/pyz/bin/python.

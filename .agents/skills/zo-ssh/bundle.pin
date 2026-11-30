@@ -1,5 +1,5 @@
 # zo server bundle that `zx deploy` downloads and verifies (read by zx and zx.ps1).
-# The bundle is fetched from https://github.com/zowe/zowex/releases/download/<tag>/<asset>
+# The bundle is fetched from https://github.com/zowe/zo/releases/download/<tag>/<asset>
 # and nothing is deployed unless its SHA-256 matches. To deploy a different build
 # (including a local one via ZX_PAX), update these values.
 tag=v1.0.1
