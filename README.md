@@ -67,6 +67,9 @@ See the [native readme](./native/README.md) for more details about building the 
 
 ### Quickstart
 
+> [!TIP]
+> To give remote builds their own 500-cylinder filesystem, see [setting up a dedicated zFS at `~/zo-build`](./native/README.md#build-directory-on-a-dedicated-zfs).
+
 Run `npm run z:rebuild` to rebuild server code after editing files in the `native` folder. See [Troubleshooting](./doc/troubleshooting.md) to debug common build issues.
 
 Run `npm run build` to rebuild client code after editing files in the `packages` folder.
@@ -79,7 +82,7 @@ To test server changes without having to download artifacts and re-deploy them e
       "type": "ssh",
       "properties": {
         ...
-        "serverPath": "~/zowex/c/build-out"
+        "serverPath": "~/zo-build/c/build-out"
       }
     }
   }
@@ -130,7 +133,7 @@ We use a custom build tool for interacting with z/OS that defines the following 
 >
 >   another:
 >     sshProfile: ssh2
->     deployDir: /tmp/zowex
+>     deployDir: /tmp/zo-build
 > ```
 
 ## Architecture
@@ -159,8 +162,8 @@ graph LR
   cpp-->uss
   cpp-->jobs
   end
-  click sdk "https://github.com/zowe/zowex/blob/main/doc/client/architecture.md#sdk-package"
-  click cli "https://github.com/zowe/zowex/blob/main/doc/client/architecture.md#cli-plug-in"
-  click ioserver "https://github.com/zowe/zowex/blob/main/doc/backend/server/architecture.md"
-  click zo "https://github.com/zowe/zowex/blob/main/doc/backend/zo_architecture.md"
+  click sdk "https://github.com/zowe/zo/blob/main/doc/client/architecture.md#sdk-package"
+  click cli "https://github.com/zowe/zo/blob/main/doc/client/architecture.md#cli-plug-in"
+  click ioserver "https://github.com/zowe/zo/blob/main/doc/backend/server/architecture.md"
+  click zo "https://github.com/zowe/zo/blob/main/doc/backend/zo_architecture.md"
 ```

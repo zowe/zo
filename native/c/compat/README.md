@@ -10,7 +10,7 @@ CEE3561S External function _ZNSt5__1_e13__hash_memoryEPKvm was not found in DLL 
 ```
 
 Nothing in the binary can diagnose that, because the binary never runs. See
-[zowe/zowex#871](https://github.com/zowe/zowex/issues/871) and
+[zowe/zo#871](https://github.com/zowe/zo/issues/871) and
 [`doc/troubleshooting.md`](../../../doc/troubleshooting.md).
 
 ## What determines compatibility

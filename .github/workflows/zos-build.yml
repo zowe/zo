@@ -111,7 +111,7 @@ jobs:
               # Open XL C/C++ 2.1 is the newest compiler IBM supports on z/OS 2.5, our minimum
               # supported release. Open XL 2.2 requires z/OS 3.1+, and its newer libc++ raises the
               # Language Environment runtime level every consumer of this artifact must carry.
-              # See native/c/compat/README.md and https://github.com/zowe/zowex/issues/871.
+              # See native/c/compat/README.md and https://github.com/zowe/zo/issues/871.
               #
               # \$PATH is escaped so it reaches config.yaml literally and is expanded by the z/OS
               # shell, not by this runner's heredoc.
