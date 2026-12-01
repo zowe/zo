@@ -10,7 +10,6 @@
 #
 
 OUT_DIR=build-out
-OUT_DIR_SWIG=$(OUT_DIR)/swig
 
 # System SSL (GSKCMS) 64-bit definition side-deck. Required to resolve the
 # gsk_* certificate/key APIs used by libzkr (certificates command group).
@@ -23,7 +22,6 @@ MTL_HEADERS=$(MTL_HEADERS_BASE) -I./chdsect
 
 C_FLAGS=$(C_FLAGS_BASE) -I./chdsect
 CPP_FLAGS=$(CPP_FLAGS_BASE) -I./chdsect
-SWIG_FLAGS=$(SWIG_FLAGS_BASE) -I./chdsect
 
 # make -DBuildType=DEBUG or -DBuildType=RELEASE
 .IF $(BuildType) == DEBUG
@@ -89,10 +87,14 @@ SERVER_OBJS = $(OUT_DIR)/server/builder.o \
 	$(OUT_DIR)/server/validator.o \
 	$(OUT_DIR)/server/worker.o
 
-SWIG_EXTENDER_OBJS = $(OUT_DIR_SWIG)/zut.o $(OUT_DIR_SWIG)/zds.o $(OUT_DIR_SWIG)/zjb.o $(OUT_DIR_SWIG)/zcn.o $(OUT_DIR_SWIG)/zusf.o $(OUT_DIR_SWIG)/ztso.o $(OUT_DIR_SWIG)/zkr.o $(OUT_DIR_SWIG)/zkrio.o
+CPP_OBJS = $(OUT_DIR)/zut.o $(OUT_DIR)/zds.o $(OUT_DIR)/zkr.o $(OUT_DIR)/zkrio.o \
+	$(OUT_DIR)/zjb.o $(OUT_DIR)/zcn.o $(OUT_DIR)/zusf.o $(OUT_DIR)/ztso.o \
+	$(OUT_DIR)/censor.o $(OUT_DIR)/json_output.o $(OUT_DIR)/extend/plugin.o \
+	$(OUT_DIR)/zo.o $(OUT_DIR)/zoa.o $(OUT_DIR)/commands/console.o $(COMMAND_OBJS) $(SERVER_OBJS)
+
+ZUT_METAL_OBJS = $(OUT_DIR)/zutm.o $(OUT_DIR)/zam.o $(OUT_DIR)/zam24.o $(OUT_DIR)/zutcall24.o $(OUT_DIR)/zutm31.o
 
 all: libzut.so libzut.a libzds.so libzds.a libzusf.so libzusf.a libzcn.so libzcn.a libzjb.so libzjb.a libzkr.so libzkr.a zo zoa
-swig-extenders: $(OUT_DIR_SWIG) $(SWIG_EXTENDER_OBJS)
 tests:
 	$(MAKE) -DBuildType=$(BuildType) -c test
 
@@ -102,19 +104,12 @@ tests:
 $(OUT_DIR):
 	mkdir -p $(OUT_DIR)
 
-$(OUT_DIR_SWIG):
-	mkdir -p $(OUT_DIR_SWIG)
-
 #
 # Utilities
 #
 $(OUT_DIR)/zut.o: zut.cpp
 	@echo 'Building $(OUT_DIR)/zut.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
-
-$(OUT_DIR_SWIG)/zut.o: $(OUT_DIR_SWIG) zut.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zut.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zut.cpp
 
 $(OUT_DIR)/zutm.s: zutm.c
 	@echo 'Building $(OUT_DIR)/zutm.s'
@@ -149,13 +144,13 @@ LIBZUT_LOGGER_OBJ=$(OUT_DIR)/zlogger_metal.o
 LIBZUT_LOGGER_OBJ=
 .END
 
-$(OUT_DIR)/libzut.so: $(OUT_DIR)/zut.o $(OUT_DIR)/zutm.o $(OUT_DIR)/zam.o $(OUT_DIR)/zam24.o $(OUT_DIR)/zutcall24.o $(OUT_DIR)/zutm31.o $(LIBZUT_LOGGER_OBJ)
+$(OUT_DIR)/libzut.so: $(OUT_DIR)/zut.o $(ZUT_METAL_OBJS) $(LIBZUT_LOGGER_OBJ)
 	@echo 'Building $(OUT_DIR)/libzut.so'
 	$(CXX) $(DLL_BND_FLAGS) -o $@ $^
 
 libzut.so: $(OUT_DIR) $(OUT_DIR)/libzut.so
 
-$(OUT_DIR)/libzut.a: $(OUT_DIR)/zut.o $(OUT_DIR)/zutm.o $(OUT_DIR)/zam.o $(OUT_DIR)/zam24.o $(OUT_DIR)/zutcall24.o $(OUT_DIR)/zutm31.o $(LIBZUT_LOGGER_OBJ)
+$(OUT_DIR)/libzut.a: $(OUT_DIR)/zut.o $(ZUT_METAL_OBJS) $(LIBZUT_LOGGER_OBJ)
 	@echo 'Building $(OUT_DIR)/libzut.a'
 	# Recreate the archive so a Release rebuild cannot retain the Debug-only logger.
 	rm -f $@
@@ -186,10 +181,6 @@ $(OUT_DIR)/zds.o: zds.cpp
 	@echo 'Building $(OUT_DIR)/zds.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
 
-$(OUT_DIR_SWIG)/zds.o: $(OUT_DIR_SWIG) zds.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zds.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zds.cpp
-
 $(OUT_DIR)/libzds.so: $(OUT_DIR)/zds.o $(OUT_DIR)/zdsm.o $(OUT_DIR)/zam.o $(OUT_DIR)/zam24.o $(OUT_DIR)/libzut.a
 	@echo 'Building $(OUT_DIR)/libzds.so'
 	$(CXX) $(DLL_BND_FLAGS) -o $@ $^
@@ -208,10 +199,6 @@ libzds.a: $(OUT_DIR) $(OUT_DIR)/libzds.a
 $(OUT_DIR)/zkr.o: zkr.cpp
 	@echo 'Building $(OUT_DIR)/zkr.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
-
-$(OUT_DIR_SWIG)/zkr.o: $(OUT_DIR_SWIG) zkr.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zkr.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zkr.cpp
 
 $(OUT_DIR)/libzkr.so: $(OUT_DIR)/zkr.o
 	@echo 'Building $(OUT_DIR)/libzkr.so'
@@ -232,10 +219,6 @@ $(OUT_DIR)/zkrio.o: zkrio.cpp
 	@echo 'Building $(OUT_DIR)/zkrio.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
 
-$(OUT_DIR_SWIG)/zkrio.o: $(OUT_DIR_SWIG) zkrio.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zkrio.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zkrio.cpp
-
 #
 # Jobs
 #
@@ -250,10 +233,6 @@ $(OUT_DIR)/zjbm.o: $(OUT_DIR)/zjbm.s
 $(OUT_DIR)/zjb.o: zjb.cpp
 	@echo 'Building $(OUT_DIR)/zjb.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
-
-$(OUT_DIR_SWIG)/zjb.o: $(OUT_DIR_SWIG) zjb.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zjb.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zjb.cpp
 
 $(OUT_DIR)/libzjb.so: $(OUT_DIR)/zjb.o $(OUT_DIR)/zjbm.o $(OUT_DIR)/libzds.a $(OUT_DIR)/libzut.a
 	@echo 'Building $(OUT_DIR)/libzjb.so'
@@ -272,10 +251,6 @@ libzjb.a: $(OUT_DIR) $(OUT_DIR)/libzjb.a
 #
 $(OUT_DIR)/zcn.o: zcn.cpp
 	$(CXX) $(CPP_FLAGS) -o $@ $^
-
-$(OUT_DIR_SWIG)/zcn.o: $(OUT_DIR_SWIG) zcn.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zcn.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zcn.cpp
 
 $(OUT_DIR)/zcnm.s: zcnm.c
 	$(CC) $(MTL_FLAGS64) -qlist=$*.mtl.lst $(MTL_HEADERS) -o $@ $^
@@ -308,10 +283,6 @@ $(OUT_DIR)/zusf.o: zusf.cpp
 	@echo 'Building $(OUT_DIR)/zusf.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
 
-$(OUT_DIR_SWIG)/zusf.o: $(OUT_DIR_SWIG) zusf.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/zusf.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ zusf.cpp
-
 $(OUT_DIR)/libzusf.so: $(OUT_DIR)/zusf.o $(OUT_DIR)/libzut.a
 	@echo 'Building $(OUT_DIR)/libzusf.so'
 	$(CXX) $(DLL_BND_FLAGS) -o $@ $^
@@ -331,10 +302,6 @@ $(OUT_DIR)/ztso.o: ztso.cpp
 	@echo 'Building $(OUT_DIR)/ztso.o'
 	$(CXX) $(CPP_FLAGS) -o $@ $^
 
-$(OUT_DIR_SWIG)/ztso.o: $(OUT_DIR_SWIG) ztso.cpp
-	@echo 'Building $(OUT_DIR_SWIG)/ztso.o with SWIG macro'
-	$(CXX) $(SWIG_FLAGS) -o $@ ztso.cpp
-
 $(OUT_DIR)/libztso.so: ztso
 	@echo 'Building $(OUT_DIR)/libztso.so'
 	$(CXX) $(DLL_BND_FLAGS) -o $@ $^
@@ -349,7 +316,7 @@ libztso.a: $(OUT_DIR) $(OUT_DIR)/libztso.a
 
 $(OUT_DIR)/censor.o: censor.cpp
 	@echo 'Building $(OUT_DIR)/censor.o'
-	$(CXX) $(CPP_FLAGS) -c $< -o $@
+	$(CXX) $(CPP_FLAGS) -c $^ -o $@
 
 #
 # Commands
@@ -380,7 +347,7 @@ $(OUT_DIR)/zjsonm.o: $(OUT_DIR)/zjsonm.s
 
 $(OUT_DIR)/json_output.o: json_output.cpp
 	@echo 'Building $(OUT_DIR)/json_output.o'
-	$(CXX) $(CPP_FLAGS) -c $< -o $@
+	$(CXX) $(CPP_FLAGS) -c $^ -o $@
 
 #
 # ZAM24
@@ -402,7 +369,7 @@ $(OUT_DIR)/zutcall24.o: zutcall24.s
 $(OUT_DIR)/extend/plugin.o: extend/plugin.cpp
 	@echo 'Building $@'
 	@mkdir -p $(@D)
-	$(CXX) $(CPP_FLAGS) -c $< -o $@
+	$(CXX) $(CPP_FLAGS) -c $^ -o $@
 
 #
 # Test CLI
@@ -491,5 +458,5 @@ clean:
 	rm -f CEEDUMP.*
 	rm -rf $(OUT_DIR)
 
-# Include auto-generated dependency files
-.INCLUDE .IGNORE: $(SWIG_EXTENDER_OBJS:.o=.d)
+# Include auto-generated C++ header dependencies.
+.INCLUDE .IGNORE: $(CPP_OBJS:.o=.d)

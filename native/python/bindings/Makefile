@@ -1,7 +1,7 @@
 # Makefile for building Python bindings for zo
 
 # Default target
-all: swig-extenders build
+all: build
 
 # Environment variables for z/OS compatibility
 _SWIG_ENV= \
@@ -32,10 +32,12 @@ BUILD_VENV=.cache/build-venv
 VENV_PYTHON=$(BUILD_VENV)/bin/python
 WHEEL_ARGS=
 
+PYTHON_OBJS = build-out/zdsm.o build-out/zjbm.o build-out/zutm.o build-out/zutm31.o \
+	build-out/zam.o build-out/zam24.o build-out/zutcall24.o
+
 # Install requirements-build.txt in a build venv before invoking this target.
-wheel:
-	$(MAKE) -c ../../c build-out build-out/zdsm.o build-out/zutm.o build-out/zam.o build-out/zam24.o build-out/zutm31.o build-out/zutcall24.o build-out/zjbm.o
-	$(MAKE) swig-wrappers
+wheel: swig-wrappers
+	$(MAKE) -DBuildType=$(BuildType) -c ../../c build-out $(PYTHON_OBJS)
 	$(_SWIG_ENV) $(PYTHON) package_wheel.py $(WHEEL_ARGS)
 
 # Generate SWIG wrappers
@@ -47,7 +49,7 @@ swig-wrappers:
 	$(SWIG) -python -c++ zkr_py.i
 
 # Build Python extensions
-build: $(BUILD_VENV)/.ready swig-wrappers
+build: python-objects $(BUILD_VENV)/.ready swig-wrappers
 	@echo '\nBuilding Python extensions'
 	$(_SWIG_ENV) $(VENV_PYTHON) setup.py build_ext
 
@@ -59,37 +61,34 @@ $(BUILD_VENV)/.ready: requirements-build.txt
 	touch $@
 
 # Build specific modules only
-build-zusf: $(BUILD_VENV)/.ready
+build-zusf: python-objects $(BUILD_VENV)/.ready
 	@echo '\nBuilding zusf_py module only'
 	$(SWIG) -python -c++ zusf_py.i
 	$(_SWIG_ENV) ZBIND_MODULES=zusf $(VENV_PYTHON) setup.py build_ext
 
-build-zds: $(BUILD_VENV)/.ready
+build-zds: python-objects $(BUILD_VENV)/.ready
 	@echo '\nBuilding zds_py module only'
 	$(SWIG) -python -c++ zds_py.i
 	$(_SWIG_ENV) ZBIND_MODULES=zds $(VENV_PYTHON) setup.py build_ext
 
-build-zjb: $(BUILD_VENV)/.ready
+build-zjb: python-objects $(BUILD_VENV)/.ready
 	@echo '\nBuilding zjb_py module only'
 	$(SWIG) -python -c++ zjb_py.i
 	$(_SWIG_ENV) ZBIND_MODULES=zjb $(VENV_PYTHON) setup.py build_ext
 
-build-zkr: $(BUILD_VENV)/.ready
+build-zkr: python-objects $(BUILD_VENV)/.ready
 	@echo '\nBuilding zkr_py module only'
 	$(SWIG) -python -c++ zkr_py.i
 	$(_SWIG_ENV) ZBIND_MODULES=zkr $(VENV_PYTHON) setup.py build_ext
 
-# Run SWIG extenders in the C directory
-swig-extenders:
-	@echo '\nBuilding SWIG extenders'
-	$(MAKE) -c ../../c swig-extenders
-
+# Build the Metal C objects and the shared library used by regular bindings.
+python-objects:
+	$(MAKE) -DBuildType=$(BuildType) -c ../../c libzut.so $(PYTHON_OBJS)
 
 help:
 	@echo "Available targets:"
 	@echo "  all           - Build all modules"
-	@echo "  build         - Build all modules"
-	@echo "  swig-extenders - Build SWIG extenders"
+	@echo "  build         - Build all modules and native prerequisites"
 	@echo "  swig-wrappers - Generate SWIG wrappers"
 	@echo "  build-zusf    - Build zusf_py module only"
 	@echo "  build-zds     - Build zds_py module only"
@@ -109,6 +108,5 @@ clean:
 	rm -f *.py[co]
 	rm -rf build/
 	rm -rf $(BUILD_VENV)
-	rm -rf ../../c/build-out/swig
 
-.PHONY: all help swig-wrappers swig-extenders build clean build-zusf build-zds build-zjb build-zkr wheel
+.PHONY: all help swig-wrappers python-objects build clean build-zusf build-zds build-zjb build-zkr wheel

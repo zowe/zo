@@ -51,9 +51,9 @@ Keep installed-wheel tests for each supported Python version, including new rele
 
 ### GitHub Actions artifacts and releases
 
-The **z/OS Build** workflow uses one deployment and native build for the server
-and Python bindings. Pull requests and pushes to `main` run the Python steps only
-when files under `native/python/` change. Other changes skip the Python steps.
+The **z/OS Build** workflow builds the server and Python bindings in parallel
+using separate z/OS deployments. Pull requests and pushes to `main` run the
+Python build when files under `native/python/` change.
 To run the Python steps manually, select `build-python` under **Run workflow**.
 Reusable workflow callers can also set `build-python` to `true`.
 Versioned releases always include Python. Nightly debug builds only build and test
@@ -346,14 +346,14 @@ wrong place corrupts your data instead of breaking the build.
 
 ### The build pipeline
 
-`npm run z:python:build` runs `make` in this directory, and its default target is
-`all: swig-extenders build`. The binding build prepares or reuses
-`.cache/build-venv`, which `make clean` removes. Build the native code first with
-`npm run z:build` to generate the Metal C objects the bindings link against.
+After `npm run z:upload`, run `npm run z:python:build` to build the native
+prerequisites and the bindings. The bindings Makefile requests the Metal C
+objects and `libzut.so` from the native build. It prepares or reuses
+`.cache/build-venv`, which `make clean` removes.
 
 ```mermaid
 flowchart TB
-    subgraph step0["Step 0 — build this first: npm run z:build (native/c makefile)"]
+    subgraph step0["Step 0 — build native prerequisites (native/c makefile)"]
         MCSRC["zdsm.c / zutm.c / zam.c<br/>zam24.c / zutm31.c / zutcall24.c"]
         MCSRC -->|"xlc -S (Metal C, always EBCDIC)"| MCASM["build-out/*.s"]
         MCASM -->|as| MCOBJ["build-out/zdsm.o, zutm.o, zam.o,<br/>zam24.o, zutm31.o, zutcall24.o"]
