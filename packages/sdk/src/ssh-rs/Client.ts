@@ -9,20 +9,21 @@
  *
  */
 
-import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
     type AgentConnectionSpec,
     type AuthenticatedSSHClient,
     type AuthFailure,
+    getSupportedKeyTypes,
     KeyPair,
     SSHClient,
     type SshPublicKey,
     SshTransport,
 } from "russh";
 import type { Subscription } from "rxjs";
-import type { ConnectConfig, HostFingerprintVerifier, HostVerifier } from "ssh2";
+import type { ConnectConfig } from "ssh2";
 import { ClientChannel } from "./ClientChannel";
+import { hostVerificationSignal, runHostVerifier } from "./hostVerifier";
 
 type DebugFn = (message: string) => void;
 const noop: DebugFn = () => {};
@@ -30,7 +31,9 @@ const noop: DebugFn = () => {};
 export class Client extends EventEmitter {
     private static readonly DEFAULT_CONNECT_TIMEOUT_MS = 30e3;
     private sshClient: AuthenticatedSSHClient | null = null;
+    private pendingClient: SSHClient | null = null;
     private disconnectSub: Subscription | null = null;
+    private readonly closeController = new AbortController();
     private closed = false;
     private debug: DebugFn = noop;
 
@@ -40,7 +43,7 @@ export class Client extends EventEmitter {
         }
         this.debug = config.debug ?? noop;
         this.connectAsync(config).catch((err) => {
-            this.emit("error", err);
+            if (!this.closed) this.emit("error", err);
         });
     }
 
@@ -65,6 +68,9 @@ export class Client extends EventEmitter {
         this.disconnectSub = null;
         const client = this.sshClient;
         this.sshClient = null;
+        const pendingClient = this.pendingClient;
+        this.pendingClient = null;
+        pendingClient?.disconnect().catch(() => {});
         if (client) {
             client.disconnect().catch(() => {});
         }
@@ -73,14 +79,17 @@ export class Client extends EventEmitter {
     private emitClose(): void {
         if (this.closed) return;
         this.closed = true;
+        this.closeController.abort();
         this.debug("russh: emitting close");
         this.emit("close");
     }
 
     private async connectAsync(config: ConnectConfig): Promise<void> {
+        const hostKeyAlgorithms = Client.getHostKeyAlgorithms(config);
         const address = `${config.host ?? "localhost"}:${config.port ?? 22}`;
         this.debug(`russh: opening TCP connection to ${address}`);
         const transport = await this.openTransport(address, config.readyTimeout);
+        if (this.closed) return;
 
         this.debug("russh: starting SSH handshake");
         const unauthClient = await SSHClient.connect(
@@ -90,20 +99,27 @@ export class Client extends EventEmitter {
                 return this.verifyHostKey(key, config);
             },
             {
+                preferred: hostKeyAlgorithms ? { key: hostKeyAlgorithms } : undefined,
                 connectionTimeoutSeconds: (config.readyTimeout ?? Client.DEFAULT_CONNECT_TIMEOUT_MS) / 1000,
                 keepaliveIntervalSeconds:
                     config.keepaliveInterval != null ? config.keepaliveInterval / 1000 : undefined,
                 keepaliveCountMax: config.keepaliveCountMax,
             },
         );
+        if (this.closed) {
+            unauthClient.disconnect().catch(() => {});
+            return;
+        }
+        this.pendingClient = unauthClient;
         this.debug("russh: SSH handshake complete");
-        this.emit("handshake");
 
         this.disconnectSub = unauthClient.disconnect$.subscribe(() => {
             this.debug("russh: disconnect event received from server");
             this.cleanup();
             this.emitClose();
         });
+        this.emit("handshake");
+        if (this.closed) return;
 
         let authClient: AuthenticatedSSHClient;
         try {
@@ -111,35 +127,49 @@ export class Client extends EventEmitter {
             authClient = await this.authenticate(unauthClient, username, config);
         } catch (err) {
             this.debug("russh: post-handshake error, tearing down connection");
-            this.disconnectSub.unsubscribe();
-            this.disconnectSub = null;
-            unauthClient.disconnect().catch(() => {});
+            this.cleanup();
             throw err;
         }
 
+        this.pendingClient = null;
+        if (this.closed) {
+            authClient.disconnect().catch(() => {});
+            return;
+        }
         this.sshClient = authClient;
         this.debug("russh: emitting ready");
         this.emit("ready");
     }
 
+    private static getHostKeyAlgorithms(config: ConnectConfig): string[] | undefined {
+        if (config.algorithms?.serverHostKey == null) {
+            return undefined;
+        }
+        // Keep ssh2's preference order for shared defaults, then allow native-only keys in modifiers and pins.
+        const { generateAlgorithmList } = require("ssh2/lib/utils");
+        const { DEFAULT_SERVER_HOST_KEY } = require("ssh2/lib/protocol/constants");
+        const supported = getSupportedKeyTypes();
+        const defaults = (DEFAULT_SERVER_HOST_KEY as string[]).filter((key) => supported.includes(key));
+        const ordered = [...new Set([...defaults, ...supported])];
+        return generateAlgorithmList(config.algorithms.serverHostKey, defaults, ordered);
+    }
+
     private verifyHostKey(key: SshPublicKey, config: ConnectConfig): Promise<boolean> {
-        if (config.hostVerifier == null) {
+        if (this.closed || config.hostVerifier == null) {
             return Promise.resolve(false);
         }
         return new Promise<boolean>((resolve, reject) => {
+            const signal = this.closeController.signal;
+            const cancel = () => verify(false);
+            const verify = (valid: boolean) => {
+                signal.removeEventListener("abort", cancel);
+                resolve(valid === true && !this.closed);
+            };
+            signal.addEventListener("abort", cancel, { once: true });
             try {
-                const rawKey = Buffer.from(key.bytes());
-                const verify = (valid: boolean) => resolve(valid === true);
-                const result = config.hostHash
-                    ? (config.hostVerifier as HostFingerprintVerifier)(
-                          createHash(config.hostHash).update(rawKey).digest("hex"),
-                          verify,
-                      )
-                    : (config.hostVerifier as HostVerifier)(rawKey, verify);
-                if (typeof result === "boolean") {
-                    verify(result);
-                }
+                hostVerificationSignal.run(signal, runHostVerifier, config, Buffer.from(key.bytes()), verify);
             } catch (error) {
+                signal.removeEventListener("abort", cancel);
                 reject(error);
             }
         });
@@ -152,7 +182,11 @@ export class Client extends EventEmitter {
     private async openTransport(address: string, readyTimeout?: number): Promise<SshTransport> {
         const timeoutMs = readyTimeout ?? Client.DEFAULT_CONNECT_TIMEOUT_MS;
         let timeoutId: NodeJS.Timeout;
+        const signal = this.closeController.signal;
+        let cancel: () => void;
         const timeoutPromise = new Promise<never>((_resolve, reject) => {
+            cancel = () => reject(new Error("SSH client closed while opening TCP connection"));
+            signal.addEventListener("abort", cancel, { once: true });
             timeoutId = setTimeout(
                 () => reject(new Error(`Timed out opening TCP connection to ${address}`)),
                 timeoutMs,
@@ -165,6 +199,7 @@ export class Client extends EventEmitter {
             return await Promise.race([socketPromise, timeoutPromise]);
         } finally {
             clearTimeout(timeoutId!);
+            signal.removeEventListener("abort", cancel!);
         }
     }
 
@@ -189,6 +224,7 @@ export class Client extends EventEmitter {
                     : Buffer.from(config.privateKey).toString("utf-8");
             const passphrase = typeof config.passphrase === "string" ? config.passphrase : undefined;
             const keyPair = await KeyPair.parse(keyData, passphrase);
+            if (this.closed) throw new Error("SSH client closed before authentication");
 
             const result = await unauthClient.authenticateWithKeyPair(username, keyPair, null);
             return this.assertAuthSuccess(result, "Public key");

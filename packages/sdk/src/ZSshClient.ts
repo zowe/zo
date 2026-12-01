@@ -73,7 +73,16 @@ export class ZSshClient extends RpcClientApi implements Disposable {
         client.mErrHandler = opts.onError ?? ZSshClient.defaultErrHandler;
         client.mResponseTimeout = opts.responseTimeout ? opts.responseTimeout * 1000 : 60e3;
         client.mSshClient = createClient(opts.useNativeSsh);
+        const connectionLifetime = new AbortController();
         try {
+            const config = ZSshUtils.buildSshConfig(
+                session,
+                {
+                    keepaliveInterval: opts.keepAliveInterval != null ? opts.keepAliveInterval * 1000 : 30e3,
+                    keepaliveCountMax: opts.keepAliveCountMax ?? 3,
+                },
+                connectionLifetime.signal,
+            );
             client.mSshStream = await new Promise<ClientChannel>((resolve, reject) => {
                 let established = false;
                 let handshakeComplete = false;
@@ -83,6 +92,7 @@ export class ZSshClient extends RpcClientApi implements Disposable {
                     }
                     established = true;
                     clearTimeout(serverStartupTimeoutId);
+                    connectionLifetime.abort();
                     reject(err);
                 };
                 const serverStartupTimeoutS = opts.serverStartupTimeout ?? ZSshClient.DEFAULT_SERVER_STARTUP_TIMEOUT_S;
@@ -106,7 +116,7 @@ export class ZSshClient extends RpcClientApi implements Disposable {
                         Logger.getAppLogger().error(`Error connecting to SSH: ${err}`);
                         const authenticationFailed =
                             handshakeComplete &&
-                            ZSshUtils.isHostVerified(session) &&
+                            ZSshUtils.isHostVerified(config) &&
                             err.level === "client-authentication";
                         onStartupError(authenticationFailed ? new SshAuthenticationError(err) : err);
                         return;
@@ -140,6 +150,7 @@ export class ZSshClient extends RpcClientApi implements Disposable {
                     }, onStartupError);
                 });
                 client.mSshClient.on("close", () => {
+                    connectionLifetime.abort();
                     Logger.getAppLogger().debug("Client disconnected");
                     if (!established) {
                         onStartupError(
@@ -152,15 +163,10 @@ export class ZSshClient extends RpcClientApi implements Disposable {
                     }
                     client.handleDisconnect("SSH connection closed", opts.onClose);
                 });
-                const keepAliveMsec = opts.keepAliveInterval != null ? opts.keepAliveInterval * 1000 : 30e3;
-                client.mSshClient.connect(
-                    ZSshUtils.buildSshConfig(session, {
-                        keepaliveInterval: keepAliveMsec,
-                        keepaliveCountMax: opts.keepAliveCountMax ?? 3,
-                    }),
-                );
+                client.mSshClient.connect(config);
             });
         } catch (err) {
+            connectionLifetime.abort();
             // Clean up the SSH connection so failed startups do not leak connections,
             // keep-alive traffic, or remote server processes
             client.mSshClient.removeAllListeners();

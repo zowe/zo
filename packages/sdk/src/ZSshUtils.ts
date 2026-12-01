@@ -17,13 +17,21 @@ import {
     type ISshHostKeyVerifierOptions,
     type ISshSession,
     Shell,
-    SshHostKeyVerifier,
+    SshKnownHosts,
     SshSession,
 } from "@zowe/zos-uss-for-zowe-sdk";
 import type { NodeSSH } from "node-ssh";
 import * as semver from "semver";
 import type { ConnectConfig, SFTPWrapper } from "ssh2";
 import { matchLeRuntimeFailure, PrivateKeyFailurePatterns, SshErrors } from "./SshErrors";
+import {
+    attachHostKeyVerifier,
+    type HostVerification,
+    hostVerification,
+    hostVerificationSignal,
+    runHostVerifier,
+    SshHostKeyError,
+} from "./ssh-rs/hostVerifier";
 import { SessionContext } from "./utils";
 import { ZSshClient } from "./ZSshClient";
 import { BUNDLED_SSH_SERVER_VERSION } from "./ZSshConstants";
@@ -83,7 +91,6 @@ export interface AvailableMBResponse {
 export class ZSshUtils {
     private static readonly SERVER_PAX_FILE = "server.pax.Z";
     private static readonly EXPIRED_PASSWORD_CODES = ["FOTS1668", "FOTS1669"];
-    private static readonly hostVerification = new WeakMap<SshSession, { verified: boolean }>();
 
     /**
      * Routes an expired-password error through `onError` when a callback is registered,
@@ -201,27 +208,72 @@ export class ZSshUtils {
         };
         const session = new SshSession(sshSessCfg);
         if (hostKeyOptions) {
-            SshHostKeyVerifier.attach(session, hostKeyOptions);
+            attachHostKeyVerifier(session, hostKeyOptions);
         }
         return session;
     }
 
-    /** Whether host key validation succeeded for the session's latest connection attempt. */
-    public static isHostVerified(session: SshSession): boolean {
-        return ZSshUtils.hostVerification.get(session)?.verified === true;
+    /** Reports verification for a connection config, or the latest config built for a session. */
+    public static isHostVerified(connection: ConnectConfig | SshSession): boolean {
+        return hostVerification.get(connection)?.status === "verified";
     }
 
-    public static buildSshConfig(session: SshSession, configProps?: ConnectConfig): ConnectConfig {
-        const verification = { verified: false };
-        ZSshUtils.hostVerification.set(session, verification);
+    private static getHostKeyAlgorithms(session: SshSession): ConnectConfig["algorithms"] {
+        const pinnedAlgorithms = Shell.getPinnedHostKeyAlgorithms(session);
+        if (pinnedAlgorithms) {
+            return { serverHostKey: pinnedAlgorithms } as ConnectConfig["algorithms"];
+        }
+        const { hostname, port, hostKey, insecure } = session.ISshSession;
+        if (insecure === true || (hostKey != null && hostKey !== "" && hostKey !== "undefined")) {
+            return undefined;
+        }
+        let knownAlgorithms: string[];
+        try {
+            knownAlgorithms = SshKnownHosts.getHostKeyAlgorithms(hostname, port);
+        } catch (error) {
+            throw new SshHostKeyError(session.ISshSession, error, error.message);
+        }
+        if (knownAlgorithms.length === 0) {
+            return undefined;
+        }
+        const names = knownAlgorithms.flatMap((algorithm) =>
+            algorithm === "ssh-rsa" ? ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"] : [algorithm],
+        );
+        const pattern = new RegExp(
+            `^(?:${names.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})$`,
+        );
+        // Remove first to move existing algorithms ahead of defaults; regexes ignore unsupported names.
+        // ssh2 supports regex modifiers, which are missing from its type definitions.
+        return { serverHostKey: { remove: pattern, prepend: pattern } } as unknown as ConnectConfig["algorithms"];
+    }
+
+    public static buildSshConfig(
+        session: SshSession,
+        configProps?: ConnectConfig,
+        signal?: AbortSignal,
+    ): ConnectConfig {
+        const verification: HostVerification = { status: "pending" };
+        hostVerification.set(session, verification);
+        const { hostname, port } = session.ISshSession;
+        if (
+            (configProps?.host != null && configProps.host !== hostname) ||
+            (configProps?.port != null && configProps.port !== port)
+        ) {
+            throw new Error(
+                "SSH endpoint override conflicts with the session. Create a session for the target host and port.",
+            );
+        }
         const verifyHost = Shell.hostVerifier(session);
+        const callerVerification = configProps?.hostVerifier && {
+            hostVerifier: configProps.hostVerifier,
+            hostHash: configProps.hostHash,
+        };
+        const algorithms = ZSshUtils.getHostKeyAlgorithms(session);
         const resolvedAgent =
             session.ISshSession.identityAgent === "SSH_AUTH_SOCK"
                 ? process.env.SSH_AUTH_SOCK
                 : session.ISshSession.identityAgent;
-        return {
-            host: session.ISshSession.hostname,
-            port: session.ISshSession.port,
+        const config: ConnectConfig = {
             username: session.ISshSession.user,
             password: resolvedAgent ? undefined : session.ISshSession.password,
             privateKey:
@@ -234,15 +286,57 @@ export class ZSshUtils {
             // ssh2 debug messages are extremely verbose so log at TRACE level
             debug: (msg) => Logger.getAppLogger().trace(msg),
             ...configProps,
+            host: hostname,
+            port,
+            algorithms:
+                algorithms || configProps?.algorithms ? { ...algorithms, ...configProps?.algorithms } : undefined,
             // The USS SDK verifier expects the raw key and must run before authentication.
             hostHash: undefined,
             hostVerifier: (key: Buffer, callback: (valid: boolean) => void) => {
-                verifyHost(key, (trusted) => {
-                    verification.verified = trusted && session.ISshSession.insecure !== true;
+                const transportSignal = hostVerificationSignal.getStore();
+                const activeSignal =
+                    signal && transportSignal
+                        ? AbortSignal.any([signal, transportSignal])
+                        : (signal ?? transportSignal);
+                const isActive = () =>
+                    !activeSignal?.aborted &&
+                    session.ISshSession.hostname === hostname &&
+                    session.ISshSession.port === port;
+                let sessionTrust: "verified" | "insecure";
+                const finish = (accepted: boolean) => {
+                    const trusted = accepted === true && isActive();
+                    verification.status = trusted ? sessionTrust : "rejected";
                     callback(trusted);
+                };
+                const checkSession = (done: (trusted: boolean) => void) => {
+                    sessionTrust = session.ISshSession.insecure === true ? "insecure" : "verified";
+                    if (!isActive()) done(false);
+                    else if (activeSignal) hostVerificationSignal.run(activeSignal, verifyHost, key, done);
+                    else verifyHost(key, done);
+                };
+                if (!callerVerification || activeSignal?.aborted) {
+                    checkSession(finish);
+                    return;
+                }
+                const checkCaller = (done: (trusted: boolean) => void) =>
+                    new Promise<boolean>((resolve) =>
+                        runHostVerifier(callerVerification, Buffer.from(key), resolve),
+                    ).then(
+                        (accepted) => done(accepted === true),
+                        () => done(false),
+                    );
+                // An interactive session hook may pin and save the key as soon as it approves.
+                const [first, second] = session.hostKeyVerifier
+                    ? [checkCaller, checkSession]
+                    : [checkSession, checkCaller];
+                first((trusted) => {
+                    if (trusted && !activeSignal?.aborted) second(finish);
+                    else finish(false);
                 });
             },
         };
+        hostVerification.set(config, verification);
+        return config;
     }
 
     /**

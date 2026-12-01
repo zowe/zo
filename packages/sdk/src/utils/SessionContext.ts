@@ -16,10 +16,12 @@ import { ZSshUtils } from "../ZSshUtils";
 export class SessionContext implements Disposable {
     private sshConn?: NodeSSH;
     private connectPromise?: Promise<NodeSSH>;
+    private connectionLifetime?: AbortController;
 
     constructor(private readonly session: SshSession) {}
 
     public [Symbol.dispose](): void {
+        this.connectionLifetime?.abort();
         if (this.sshConn != null) {
             this.sshConn.dispose();
         } else if (this.connectPromise != null) {
@@ -40,17 +42,21 @@ export class SessionContext implements Disposable {
 
     public async getSsh(): Promise<NodeSSH> {
         if (this.sshConn != null && !this.sshConn.isConnected()) {
+            this.connectionLifetime?.abort();
             this.sshConn.dispose();
             this.sshConn = undefined;
             this.connectPromise = undefined;
         }
         this.connectPromise ??= (async () => {
             const ssh = new NodeSSH();
+            const lifetime = new AbortController();
+            this.connectionLifetime = lifetime;
             try {
-                await ssh.connect(ZSshUtils.buildSshConfig(this.session) as Config);
+                await ssh.connect(ZSshUtils.buildSshConfig(this.session, undefined, lifetime.signal) as Config);
                 this.sshConn = ssh;
                 return ssh;
             } catch (error) {
+                lifetime.abort();
                 ssh.dispose();
                 throw error;
             }
