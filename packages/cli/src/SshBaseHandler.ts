@@ -105,6 +105,7 @@ export abstract class SshBaseHandler implements ICommandHandler {
 
             if ("summary" in translatedError) {
                 // This is an ISshErrorDefinition
+                commandParameters.response.data.setExitCode(1);
                 SshBaseHandler.logTranslatedError(commandParameters, translatedError);
                 return;
             }

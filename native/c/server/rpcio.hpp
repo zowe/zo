@@ -20,6 +20,11 @@
 #include <optional>
 #include <sstream>
 
+namespace ztemp
+{
+class FileGuard;
+}
+
 // JSON-RPC 2.0 Standard Error Codes
 namespace RpcErrorCode
 {
@@ -100,13 +105,25 @@ public:
   // Store pending notification for delayed sending
   void set_pending_notification(const RpcNotification &notification);
 
+  // Retain the pipe through handler execution; context destruction also cleans up on errors.
+  void set_temp_file(std::shared_ptr<ztemp::FileGuard> file)
+  {
+    m_temp_file = std::move(file);
+  }
+
+  void cleanup_temp_file()
+  {
+    m_temp_file.reset();
+  }
+
   // Get large data map
   std::map<std::string, std::string> &get_large_data()
   {
     return m_large_data;
   }
 
-  // Store large data to optimize JSON serialization
+  // Data is spliced verbatim between quotes into the serialized response, so it must
+  // already be safe as JSON string content (base64 or zjson-escaped).
   void store_large_data(const std::string &field_name, const std::string &data);
 
 private:
@@ -116,6 +133,7 @@ private:
   std::unique_ptr<RpcNotification> m_pending_notification;
   std::map<std::string, std::string> m_large_data;
   std::function<void()> m_heartbeat_callback;
+  std::shared_ptr<ztemp::FileGuard> m_temp_file;
 };
 
 #endif
