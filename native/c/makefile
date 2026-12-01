@@ -21,7 +21,7 @@ MACLIBS= -I../asmmac $(MACLIBS_BASE)
 MTL_HEADERS=$(MTL_HEADERS_BASE) -I./chdsect
 
 C_FLAGS=$(C_FLAGS_BASE) -I./chdsect
-CPP_FLAGS=$(CPP_FLAGS_BASE) -I./chdsect
+CPP_FLAGS=$(CPP_FLAGS_BASE) -I./chdsect -MF $(@:.o=.headers.d)
 
 # make -DBuildType=DEBUG or -DBuildType=RELEASE
 .IF $(BuildType) == DEBUG
@@ -458,5 +458,5 @@ clean:
 	rm -f CEEDUMP.*
 	rm -rf $(OUT_DIR)
 
-# Include auto-generated C++ header dependencies.
-.INCLUDE .IGNORE: $(CPP_OBJS:.o=.d)
+# Older .d files can exceed USS make's line limit because they include system headers.
+.INCLUDE .IGNORE: $(CPP_OBJS:.o=.headers.d)

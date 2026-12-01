@@ -192,7 +192,7 @@ for extension in ext_modules:
 if ABI3_BUILD:
     if modules_to_build != {'zusf', 'zds', 'zjb', 'zkr'}:
         raise ValueError("The release wheel requires all four binding modules")
-    # Embed the Metal C helpers, avoiding a runtime dependency on libzut.so.
+    # Link the Metal C helpers directly so the wheel build only needs object files.
     zusf_py_module.libraries = []
     zusf_py_module.library_dirs = []
     zusf_py_module.extra_objects = [

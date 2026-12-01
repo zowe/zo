@@ -348,7 +348,7 @@ wrong place corrupts your data instead of breaking the build.
 
 After `npm run z:upload`, run `npm run z:python:build` to build the native
 prerequisites and the bindings. The bindings Makefile requests the Metal C
-objects and `libzut.so` from the native build. It prepares or reuses
+objects and `libzut.a` from the native build. It prepares or reuses
 `.cache/build-venv`, which `make clean` removes.
 
 ```mermaid

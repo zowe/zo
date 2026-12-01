@@ -81,9 +81,9 @@ build-zkr: python-objects $(BUILD_VENV)/.ready
 	$(SWIG) -python -c++ zkr_py.i
 	$(_SWIG_ENV) ZBIND_MODULES=zkr $(VENV_PYTHON) setup.py build_ext
 
-# Build the Metal C objects and the shared library used by regular bindings.
+# Build the Metal C objects and the archive used by regular bindings.
 python-objects:
-	$(MAKE) -DBuildType=$(BuildType) -c ../../c libzut.so $(PYTHON_OBJS)
+	$(MAKE) -DBuildType=$(BuildType) -c ../../c libzut.a $(PYTHON_OBJS)
 
 help:
 	@echo "Available targets:"
