@@ -9,6 +9,7 @@
  *
  */
 
+#include <algorithm>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -98,6 +99,11 @@ struct ZusfMetadataFixture
     return std::to_string(geteuid()) + ":" + std::to_string(getegid());
   }
 };
+
+int count_lines(const std::string &text)
+{
+  return static_cast<int>(std::count(text.begin(), text.end(), '\n'));
+}
 }
 
 void zusf_tests()
@@ -322,9 +328,9 @@ void zusf_tests()
       rc = zusf_list_uss_file_path(&zusf, dest_dir, list_response, all_long_list_opts, false);
       Expect(rc).ToBe(0);
       // chmod hack won't work here, can't modify symlink permissions
-      // Expect(list_response).ToContain("lrwxr-xr-x"); //TODO: https://github.com/zowe/zowex/issues/791
+      // Expect(list_response).ToContain("lrwxr-xr-x"); //TODO: https://github.com/zowe/zo/issues/791
       // rc = zusf_delete_uss_item(&zusf, dest_dir, true);
-      // Expect(rc).ToBe(-1); // TODO: https://github.com/zowe/zowex/issues/792
+      // Expect(rc).ToBe(-1); // TODO: https://github.com/zowe/zo/issues/792
 
       execute_command_with_output("rm -rf " + dest_dir, cmd_output);
 
@@ -556,8 +562,8 @@ void zusf_tests()
   describe("zusf_chmod_uss_file_or_dir tests", [&]() -> void
   {
     ZUSF zusf{};
-    const std::string test_file = "/tmp/zusf_test_file.txt";
-    const std::string test_dir = "/tmp/zusf_test_dir";
+    const std::string test_file = get_random_uss("/tmp");
+    const std::string test_dir = get_random_uss("/tmp");
     const std::string nonexistent_file = "/tmp/nonexistent_file.txt";
 
     afterEach([&]() -> void
@@ -783,8 +789,8 @@ void zusf_tests()
   describe("zusf_get_file_ccsid tests", [&]() -> void
   {
     ZUSF zusf{};
-    const std::string test_file = "/tmp/zusf_ccsid_test_file.txt";
-    const std::string test_dir = "/tmp/zusf_ccsid_test_dir";
+    const std::string test_file = get_random_uss("/tmp");
+    const std::string test_dir = get_random_uss("/tmp");
     const std::string nonexistent_file = "/tmp/nonexistent_ccsid_file.txt";
 
     // --- Hooks ---
@@ -814,7 +820,7 @@ void zusf_tests()
 
       int result = zusf_get_file_ccsid(&zusf, test_dir);
       Expect(result).ToBe(RTNCD_FAILURE);
-      Expect(std::string(zusf.diag.e_msg)).ToBe("Path '/tmp/zusf_ccsid_test_dir' is a directory");
+      Expect(std::string(zusf.diag.e_msg)).ToBe("Path '" + test_dir + "' is a directory");
     });
 
     it("should return CCSID for a regular file", [&]() -> void
@@ -1021,8 +1027,8 @@ void zusf_tests()
   describe("zusf_format_file_entry tests", [&]() -> void
   {
     ZUSF zusf{};
-    const std::string test_file = "/tmp/zusf_format_test_file.txt";
-    const std::string test_dir = "/tmp/zusf_format_test_dir";
+    const std::string test_file = get_random_uss("/tmp");
+    const std::string test_dir = get_random_uss("/tmp");
 
     afterEach([&]() -> void
     {
@@ -1143,13 +1149,73 @@ void zusf_tests()
                             result.find("UTF-8") != std::string::npos || result.find("binary") != std::string::npos;
       Expect(has_ccsid_info).ToBe(true);
     });
+
+    const auto stat_new_test_file = [&]() -> struct stat
+    {
+      unlink(test_file.c_str());
+      std::ofstream file(test_file);
+      file.close();
+      struct stat file_stats{};
+      stat(test_file.c_str(), &file_stats);
+      return file_stats;
+    };
+
+    it("should escape control characters in the display name for short listing", [&]() -> void
+    {
+      const struct stat file_stats = stat_new_test_file();
+      ListOptions options{false, false, 1};
+      std::string result = zusf_format_file_entry(&zusf, file_stats, test_file, "line1\nline2\t\\end", options, false);
+
+      Expect(result).ToBe("line1\\nline2\\t\\\\end\n");
+    });
+
+    it("should keep an ls-style entry on one line when the display name has control characters", [&]() -> void
+    {
+      const struct stat file_stats = stat_new_test_file();
+      ListOptions options{false, true, 1};
+      std::string result = zusf_format_file_entry(&zusf, file_stats, test_file, "line1\nline2", options, false);
+
+      Expect(result).ToContain(" line1\\nline2\n");
+      Expect(count_lines(result)).ToBe(1);
+    });
+
+    it("should quote a CSV display name containing a comma or double quote", [&]() -> void
+    {
+      const struct stat file_stats = stat_new_test_file();
+      ListOptions options{false, true, 1};
+      std::string result = zusf_format_file_entry(&zusf, file_stats, test_file, "a,b \"c\"", options, true);
+
+      Expect(result).ToContain(",\"a,b \"\"c\"\"\"\n");
+      Expect(count_lines(result)).ToBe(1);
+    });
+
+    it("should escape control characters and quote the CSV display name in one record", [&]() -> void
+    {
+      const struct stat file_stats = stat_new_test_file();
+      ListOptions options{false, true, 1};
+      std::string result = zusf_format_file_entry(&zusf, file_stats, test_file, "line1\nline2,x", options, true);
+
+      Expect(result).ToContain(",\"line1\\nline2,x\"\n");
+      Expect(count_lines(result)).ToBe(1);
+    });
+
+    it("should keep the raw display name in structured entries", [&]() -> void
+    {
+      const struct stat file_stats = stat_new_test_file();
+      ListOptions options{false, true, 1};
+      std::vector<ZusfListEntry> entries;
+      zusf_format_file_entry(&zusf, file_stats, test_file, "line1\nline2,x", options, true, &entries);
+
+      Expect(entries.size()).ToBe(static_cast<size_t>(1));
+      Expect(entries[0].name).ToBe("line1\nline2,x");
+    });
   });
 
   describe("zusf_list_uss_file_path tests", [&]() -> void
   {
     ZUSF zusf{};
-    const std::string test_file = "/tmp/zusf_list_test_file.txt";
-    const std::string test_dir = "/tmp/zusf_list_test_dir";
+    const std::string test_file = get_random_uss("/tmp");
+    const std::string test_dir = get_random_uss("/tmp");
     const std::string nonexistent_path = "/tmp/nonexistent_path_for_list";
 
     it("should fail for nonexistent path", [&]() -> void
@@ -1179,7 +1245,7 @@ void zusf_tests()
       int result = zusf_list_uss_file_path(&zusf, test_file, response, options, false);
 
       Expect(result).ToBe(RTNCD_SUCCESS);
-      Expect(response).ToContain("zusf_list_test_file.txt");
+      Expect(response).ToContain(get_basename(test_file));
 
       // Cleanup
       unlink(test_file.c_str());
@@ -1200,7 +1266,7 @@ void zusf_tests()
       int result = zusf_list_uss_file_path(&zusf, test_file, response, options, false);
 
       Expect(result).ToBe(RTNCD_SUCCESS);
-      Expect(response).ToContain("zusf_list_test_file.txt");
+      Expect(response).ToContain(get_basename(test_file));
       Expect(response).ToContain("-rw-"); // file permissions
 
       // Cleanup
@@ -1338,7 +1404,7 @@ void zusf_tests()
 
       // CSV format should have commas
       Expect(response).ToContain(",");
-      Expect(response).ToContain("zusf_list_test_file.txt");
+      Expect(response).ToContain(get_basename(test_file));
 
       // Should have proper number of fields (8 fields = 7 commas)
       int comma_count = 0;
@@ -1397,6 +1463,36 @@ void zusf_tests()
       unlink(hidden_file.c_str());
       rmdir(test_dir.c_str());
     });
+
+    it("should list a file whose name contains control characters as one escaped entry", [&]() -> void
+    {
+      const std::string list_dir = get_random_uss("/tmp");
+      mkdir(list_dir.c_str(), 0755);
+      const std::string name = "line1\nline2,\"x\"";
+      const std::string file1 = list_dir + "/" + name;
+      std::ofstream f1(file1);
+      f1.close();
+
+      std::string response;
+      std::vector<ZusfListEntry> entries;
+      ListOptions short_options{false, false, 1};
+      Expect(zusf_list_uss_file_path(&zusf, list_dir, response, short_options, false, &entries)).ToBe(RTNCD_SUCCESS);
+      Expect(response).ToBe("line1\\nline2,\"x\"\n");
+      Expect(entries.size()).ToBe(static_cast<size_t>(1));
+      Expect(entries[0].name).ToBe(name);
+
+      ListOptions long_options{false, true, 1};
+      Expect(zusf_list_uss_file_path(&zusf, list_dir, response, long_options, false)).ToBe(RTNCD_SUCCESS);
+      Expect(response).ToContain(" line1\\nline2,\"x\"\n");
+      Expect(count_lines(response)).ToBe(1);
+
+      Expect(zusf_list_uss_file_path(&zusf, list_dir, response, long_options, true)).ToBe(RTNCD_SUCCESS);
+      Expect(response).ToContain(",\"line1\\nline2,\"\"x\"\"\"\n");
+      Expect(count_lines(response)).ToBe(1);
+
+      unlink(file1.c_str());
+      rmdir(list_dir.c_str());
+    });
   });
 
   describe("zusf_list_uss_file_path recursive tests", [&]() -> void
@@ -1406,7 +1502,7 @@ void zusf_tests()
     it("should list immediate children only with depth 1", [&]() -> void
     {
       // Create test directory structure
-      std::string test_dir = "/tmp/test_depth1_dir";
+      std::string test_dir = get_random_uss("/tmp");
       std::string sub_dir = test_dir + "/subdir";
       std::string file1 = test_dir + "/file1.txt";
       std::string file2 = sub_dir + "/file2.txt";
@@ -1451,7 +1547,7 @@ void zusf_tests()
     it("should return directory info when depth is 0 (like 'ls -d')", [&]() -> void
     {
       // Create test directory structure
-      std::string test_dir = "/tmp/test_depth0_dir";
+      std::string test_dir = get_random_uss("/tmp");
       std::string sub_dir = test_dir + "/subdir";
       std::string file1 = test_dir + "/file1.txt";
       std::string file2 = sub_dir + "/file2.txt";
@@ -1482,9 +1578,9 @@ void zusf_tests()
       int result = zusf_list_uss_file_path(&zusf, test_dir, response, options, false);
 
       Expect(result).ToBe(RTNCD_SUCCESS);
-      Expect(response).Not().ToBe("");               // Should return directory info, not empty
-      Expect(response).ToContain("test_depth0_dir"); // Should contain the directory name
-      Expect(response).Not().ToContain("file1.txt"); // Should NOT include actual directory contents
+      Expect(response).Not().ToBe("");                    // Should return directory info, not empty
+      Expect(response).ToContain(get_basename(test_dir)); // Should contain the directory name
+      Expect(response).Not().ToContain("file1.txt");      // Should NOT include actual directory contents
       Expect(response).Not().ToContain("subdir");
       Expect(response).Not().ToContain("subdir/file2.txt");
 
@@ -1498,7 +1594,7 @@ void zusf_tests()
     it("should include one level of subdirectories with depth 2", [&]() -> void
     {
       // Create test directory structure
-      std::string test_dir = "/tmp/test_depth2_dir";
+      std::string test_dir = get_random_uss("/tmp");
       std::string sub_dir = test_dir + "/subdir";
       std::string file1 = test_dir + "/file1.txt";
       std::string file2 = sub_dir + "/file2.txt";
@@ -1543,7 +1639,7 @@ void zusf_tests()
     it("should handle '.' and '..' entries correctly when all_files is set", [&]() -> void
     {
       // Create test directory structure
-      std::string test_dir = "/tmp/test_all_files_dir";
+      std::string test_dir = get_random_uss("/tmp");
       std::string sub_dir = test_dir + "/subdir";
       std::string file1 = test_dir + "/file1.txt";
 
@@ -1568,10 +1664,10 @@ void zusf_tests()
       int result = zusf_list_uss_file_path(&zusf, test_dir, response, options_depth0, false);
 
       Expect(result).ToBe(RTNCD_SUCCESS);
-      Expect(response).ToContain("test_all_files_dir"); // Should contain the directory name itself
-      Expect(response).Not().ToContain(".");            // Should NOT contain current directory entry with depth=0
-      Expect(response).Not().ToContain("..");           // Should NOT contain parent directory entry with depth=0
-      Expect(response).Not().ToContain("file1.txt");    // Should NOT include directory contents with depth 0
+      Expect(response).ToContain(get_basename(test_dir)); // Should contain the directory name itself
+      Expect(response).Not().ToContain(".");              // Should NOT contain current directory entry with depth=0
+      Expect(response).Not().ToContain("..");             // Should NOT contain parent directory entry with depth=0
+      Expect(response).Not().ToContain("file1.txt");      // Should NOT include directory contents with depth 0
       Expect(response).Not().ToContain("subdir");
 
       // Test with depth 1 and all_files = true
@@ -1666,7 +1762,7 @@ void zusf_tests()
       strcpy(zusf.encoding_opts.source_codepage, "IBM-1047");
       zusf.encoding_opts.data_type = eDataTypeText;
 
-      const std::string test_file = "/tmp/zusf_source_encoding_test.txt";
+      const std::string test_file = get_random_uss("/tmp");
 
       // Create a test file with some content
       unlink(test_file.c_str());
@@ -1746,7 +1842,7 @@ void zusf_tests()
       strcpy(zusf.encoding_opts.source_codepage, "UTF-8");
       zusf.encoding_opts.data_type = eDataTypeText;
 
-      const std::string test_file = "/tmp/zusf_create_with_source_encoding.txt";
+      const std::string test_file = get_random_uss("/tmp");
 
       // Cleanup any existing file
       unlink(test_file.c_str());
@@ -1775,7 +1871,7 @@ void zusf_tests()
       strcpy(zusf.encoding_opts.source_codepage, "IBM-037");
       zusf.encoding_opts.data_type = eDataTypeText;
 
-      const std::string test_dir = "/tmp/zusf_dir_source_encoding_test";
+      const std::string test_dir = get_random_uss("/tmp");
 
       // Cleanup any existing directory
       rmdir(test_dir.c_str());

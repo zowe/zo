@@ -20,7 +20,7 @@ import {
     SshHostKeyVerifier,
     SshSession,
 } from "@zowe/zos-uss-for-zowe-sdk";
-import type { NodeSSH, SSHExecCommandResponse } from "node-ssh";
+import type { NodeSSH } from "node-ssh";
 import * as semver from "semver";
 import type { ConnectConfig, SFTPWrapper } from "ssh2";
 import { matchLeRuntimeFailure, PrivateKeyFailurePatterns, SshErrors } from "./SshErrors";
@@ -367,20 +367,17 @@ export class ZSshUtils {
             Logger.getAppLogger().info(`[ZSshUtils] Testing lacksWriteAccess to path '%s'`, testPath);
 
             // See: https://www.man7.org/linux/man-pages/man1/test.1.html
-            const pathExistsCheck = await ZSshUtils.pathExists(ssh, testPath);
-            let testWriteCmd: SSHExecCommandResponse;
-            if (pathExistsCheck.exists) {
-                testWriteCmd = await ssh.execCommand(`test -w ${ZSshUtils.quotePath(testPath)}`);
-                Logger.getAppLogger().debug(
-                    `[ZSshUtils] test -w %s, code %d, stdout: '%s', stderr: '%s'`,
-                    testPath,
-                    testWriteCmd.code,
-                    testWriteCmd.stdout,
-                    testWriteCmd.stderr,
-                );
-            }
+            const quotedPath = ZSshUtils.quotePath(testPath);
+            const testWriteCmd = await ssh.execCommand(`test -e ${quotedPath} && ! test -w ${quotedPath}`);
+            Logger.getAppLogger().debug(
+                `[ZSshUtils] lacksWriteAccess %s, code %d, stdout: '%s', stderr: '%s'`,
+                testPath,
+                testWriteCmd.code,
+                testWriteCmd.stdout,
+                testWriteCmd.stderr,
+            );
 
-            return pathExistsCheck.exists && testWriteCmd.code !== 0; // testWriteCmd non-zero: lacks write access
+            return testWriteCmd.code === 0; // testWriteCmd zero: exists and lacks write access
         });
     }
 

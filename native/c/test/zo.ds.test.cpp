@@ -144,7 +144,7 @@ void zo_ds_tests()
       });
 
       // NOTE: This test may fail if we don't save/clear/restore registers for PDSMAN/IEBCOPY
-      // See https://github.com/zowe/zowex/issues/790
+      // See https://github.com/zowe/zo/issues/790
       it("should compress a data set", [&]() -> void
       {
         std::string ds = _ds.back();
@@ -158,7 +158,7 @@ void zo_ds_tests()
         Expect(response).ToContain("compressed");
       });
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should error when the data set is VSAM", []() -> void {});
       xit("should error when the data set is GDG", []() -> void {});
       xit("should error when the data set is ALIAS", []() -> void {});
@@ -240,7 +240,7 @@ void zo_ds_tests()
         Expect(tokens[4]).ToBe("VB");
       });
 
-      // TODO: https://github.com/zowe/zowex/pull/625
+      // TODO: https://github.com/zowe/zo/pull/625
       it("should create a data set - dsorg: PO, primary: 10, secondary: 2, lrecl: 20, blksize:10, dirblk: 5, alcunit: CYL",
          [&]() -> void
       {
@@ -668,20 +668,20 @@ void zo_ds_tests()
       // TODO: What do?
       xit("should fail to delete a data set that is currently in use", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/665
+      // TODO: https://github.com/zowe/zo/issues/665
       xit("should delete multiple data sets specified in a list", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/664
+      // TODO: https://github.com/zowe/zo/issues/664
       xit("should delete a data set using the force option even if it has members", []() -> void {});
       xit("should not delete a data set with the force option if it is in use", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should delete a VSAM KSDS data set", []() -> void {});
       xit("should delete a VSAM ESDS data set", []() -> void {});
       xit("should delete a VSAM RRDS data set", []() -> void {});
       xit("should delete a VSAM LDS data set", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should delete a generation data group (GDG) base when empty", []() -> void {});
       xit("should delete a generation data group (GDG) base and all its generations", []() -> void {});
       xit("should delete a specific generation of a GDG", []() -> void {});
@@ -915,13 +915,13 @@ void zo_ds_tests()
         Expect(response).ToContain("Error: data set pattern exceeds 44 character length limit");
       });
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should list information for a VSAM KSDS data set", []() -> void {});
       xit("should list information for a VSAM ESDS data set", []() -> void {});
       xit("should list information for a VSAM RRDS data set", []() -> void {});
       xit("should list information for a VSAM LDS data set", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should list generations of a generation data group (GDG) base", []() -> void {});
       xit("should list specific generation of a GDG", []() -> void {});
     });
@@ -1166,13 +1166,13 @@ void zo_ds_tests()
         Expect(response).ToContain("GENERATION TWO CONTENT");
       }, gdg_opts);
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should delete a specific GDG generation", []() -> void {});
       xit("should delete a GDG base when it has no active generations", []() -> void {});
       xit("should delete a GDG base and all its generations", []() -> void {});
       xit("should error when deleting a GDG base with active generations without the PURGE option", []() -> void {});
     });
-    // TODO: https://github.com/zowe/zowex/issues/380
+    // TODO: https://github.com/zowe/zo/issues/380
     xdescribe("restore", [&]() -> void
     {
       beforeEach([&]() -> void
@@ -1205,7 +1205,7 @@ void zo_ds_tests()
     });
     // CA Disk archival/restore is tested manually via native/c/test/test.cadisk.sh.
     // See doc/ref/ds/ca-disk.md for instructions.
-    // Manual test for https://github.com/zowe/zowex/issues/1007
+    // Manual test for https://github.com/zowe/zo/issues/1007
     // Bug: "data-set restore" returns success for a data set that was never archived.
     //
     // To verify manually once the fix is in place:
@@ -1325,7 +1325,7 @@ void zo_ds_tests()
       // What do?
       xit("should fail to view a data set if not authorized", []() -> void {});
 
-      // TODO: https://github.com/zowe/zowex/issues/666
+      // TODO: https://github.com/zowe/zo/issues/666
       xit("should view the content of a VSAM KSDS data set", []() -> void {});
       xit("should view the content of a VSAM ESDS data set", []() -> void {});
       xit("should view the content of a VSAM RRDS data set", []() -> void {});
@@ -1612,8 +1612,14 @@ void zo_ds_tests()
         std::string command = "echo 'test' | " + zo_command + " data-set write " + ds + " --etag-only";
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
-        Expect(response).ToContain("etag: 8890283"); // etag for "test"
         Expect(response).Not().ToContain("Wrote data to '" + ds + "'");
+        const std::string write_etag = parse_etag_from_output(response);
+        ExpectWithContext(write_etag.size(), response).ToBe(64);
+
+        command = zo_command + " data-set view " + ds + " --return-etag";
+        rc = execute_command_with_output(command, response);
+        ExpectWithContext(rc, response).ToBe(0);
+        Expect(parse_etag_from_output(response)).ToBe(write_etag);
       });
 
       it("should fail if the provided etag is different from the current etag", [&]() -> void
@@ -1621,15 +1627,20 @@ void zo_ds_tests()
         std::string ds = _ds.back();
         _create_ds(ds, "--dsorg PS");
         std::string response;
-        std::string command = "echo 'test' | " + zo_command + " data-set write " + ds;
+        std::string command = "echo 'test' | " + zo_command + " data-set write " + ds + " --etag-only";
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
-        Expect(response).ToContain("Wrote data to '" + ds + "'");
+        const std::string stale_etag = parse_etag_from_output(response);
 
-        command = "echo 'zowe' | " + zo_command + " data-set write " + ds + " --etag 8bb0280"; // etag for "zowe"
+        command = "echo 'zowe' | " + zo_command + " data-set write " + ds + " --etag-only";
+        rc = execute_command_with_output(command, response);
+        ExpectWithContext(rc, response).ToBe(0);
+        const std::string current_etag = parse_etag_from_output(response);
+
+        command = "echo 'test' | " + zo_command + " data-set write " + ds + " --etag " + stale_etag;
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).Not().ToBe(0);
-        Expect(response).ToContain("Etag mismatch: expected 8bb0280, actual 8890283");
+        Expect(response).ToContain("Etag mismatch: expected " + stale_etag + ", actual " + current_etag);
         Expect(response).Not().ToContain("Wrote data to '" + ds + "'");
       });
 
@@ -1638,15 +1649,15 @@ void zo_ds_tests()
         std::string ds = _ds.back();
         _create_ds(ds, "--dsorg PS");
         std::string response;
-        std::string command = "echo 'zowe' | " + zo_command + " data-set write " + ds;
+        std::string command = "echo 'zowe' | " + zo_command + " data-set write " + ds + " --etag-only";
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
-        Expect(response).ToContain("Wrote data to '" + ds + "'");
+        const std::string current_etag = parse_etag_from_output(response);
 
-        command = "echo 'test' | " + zo_command + " data-set write " + ds + " --etag 8890283"; // etag for "test"
+        command = "echo 'test' | " + zo_command + " data-set write " + ds + " --etag 8890283";
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).Not().ToBe(0);
-        Expect(response).ToContain("Etag mismatch: expected 8890283, actual 8bb0280");
+        Expect(response).ToContain("Etag mismatch: expected 8890283, actual " + current_etag);
         Expect(response).Not().ToContain("Wrote data to '" + ds + "'");
       });
 

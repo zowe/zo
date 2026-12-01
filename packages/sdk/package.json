@@ -1,6 +1,6 @@
 {
   "name": "@zowe/zowex-for-zowe-sdk",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "main": "lib/index.js",
   "scripts": {
     "generate-constants": "tsx generateConstants.ts",
@@ -16,13 +16,13 @@
   "keywords": [],
   "author": "Zowe",
   "license": "EPL-2.0",
-  "homepage": "https://github.com/zowe/zowex/tree/main/packages/sdk#README",
+  "homepage": "https://github.com/zowe/zo/tree/main/packages/sdk#README",
   "bugs": {
-    "url": "https://github.com/zowe/zowex/issues"
+    "url": "https://github.com/zowe/zo/issues"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/zowe/zowex"
+    "url": "https://github.com/zowe/zo"
   },
   "description": "Zowe Remote SSH APIs for Zowe SDK",
   "files": [
