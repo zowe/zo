@@ -92,7 +92,10 @@ jobs:
               # shell, not by this runner's heredoc.
               # Use the downloaded SWIG when the host does not provide one.
               # Leave SWIG_LIB unset unless the downloaded library exists.
-              preBuildCmd: "export PATH=/usr/lpp/IBM/cnw/v2r1/openxl/bin:$deploy_dir/python/swig:\$PATH\nif [ -d $deploy_dir/python/swig/Lib ]; then export SWIG_LIB=$deploy_dir/python/swig/Lib; fi"
+              preBuildCmd: |
+                export PATH=/usr/lpp/IBM/cnw/v2r1/openxl/bin:$deploy_dir/python/swig:\$PATH
+                export PIP_CACHE_DIR=/ZOWE/tmp/.pip-cache
+                if [ -d $deploy_dir/python/swig/Lib ]; then export SWIG_LIB=$deploy_dir/python/swig/Lib; fi
           EOF
 
       - name: Install Dependencies
