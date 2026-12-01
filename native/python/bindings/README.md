@@ -59,8 +59,9 @@ Reusable workflow callers can also set `build-python` to `true`.
 Versioned releases always include Python. Nightly debug builds only build and test
 the server.
 
-When selected, the Python steps build the wheel after the binding tests pass.
-They archive the wheel and SHA-256 file in the `zowe-python-wheel` Actions artifact.
+When selected, CI builds the bindings in a venv using `requirements-build.txt`
+and runs the binding tests in their own venv. After the tests pass, CI builds
+the wheel and archives it with its SHA-256 file in the `zowe-python-wheel` Actions artifact.
 The CI host only needs the selected IBM Python build runtime. Set the single `ZPY_PYTHON_ROOT` repository
 variable to its installation directory containing `bin/python` and `lib/`; the
 default in `scripts/buildTools.ts` is `/usr/lpp/IBM/cyp/v3r11/pyz`. The selected SDK
@@ -346,8 +347,9 @@ wrong place corrupts your data instead of breaking the build.
 ### The build pipeline
 
 `npm run z:python:build` runs `make` in this directory, and its default target is
-`all: swig-extenders build`. Build the native code first with `npm run z:build` — the Metal C object
-files come from the `native/c` makefile, not from this one.
+`all: swig-extenders build`. The binding build prepares or reuses
+`.cache/build-venv`, which `make clean` removes. Build the native code first with
+`npm run z:build` to generate the Metal C objects the bindings link against.
 
 ```mermaid
 flowchart TB

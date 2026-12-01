@@ -28,6 +28,8 @@ _SWIG_LIB = \
 
 SWIG=$(_SWIG_ENV) $(_SWIG_LIB) swig
 PYTHON=python
+BUILD_VENV=.cache/build-venv
+VENV_PYTHON=$(BUILD_VENV)/bin/python
 WHEEL_ARGS=
 
 # Install requirements-build.txt in a build venv before invoking this target.
@@ -45,30 +47,37 @@ swig-wrappers:
 	$(SWIG) -python -c++ zkr_py.i
 
 # Build Python extensions
-build: swig-wrappers
+build: $(BUILD_VENV)/.ready swig-wrappers
 	@echo '\nBuilding Python extensions'
-	$(_SWIG_ENV) python setup.py build_ext
+	$(_SWIG_ENV) $(VENV_PYTHON) setup.py build_ext
+
+$(BUILD_VENV)/.ready: requirements-build.txt
+	$(PYTHON) -m venv --clear $(BUILD_VENV)
+	iconv -f IBM-1047 -t UTF-8 requirements-build.txt > $(BUILD_VENV)/requirements-build.txt
+	chtag -t -c UTF-8 $(BUILD_VENV)/requirements-build.txt
+	$(VENV_PYTHON) -m pip install -r $(BUILD_VENV)/requirements-build.txt
+	touch $@
 
 # Build specific modules only
-build-zusf:
+build-zusf: $(BUILD_VENV)/.ready
 	@echo '\nBuilding zusf_py module only'
 	$(SWIG) -python -c++ zusf_py.i
-	$(_SWIG_ENV) ZBIND_MODULES=zusf python setup.py build_ext
+	$(_SWIG_ENV) ZBIND_MODULES=zusf $(VENV_PYTHON) setup.py build_ext
 
-build-zds:
+build-zds: $(BUILD_VENV)/.ready
 	@echo '\nBuilding zds_py module only'
 	$(SWIG) -python -c++ zds_py.i
-	$(_SWIG_ENV) ZBIND_MODULES=zds python setup.py build_ext
+	$(_SWIG_ENV) ZBIND_MODULES=zds $(VENV_PYTHON) setup.py build_ext
 
-build-zjb:
+build-zjb: $(BUILD_VENV)/.ready
 	@echo '\nBuilding zjb_py module only'
 	$(SWIG) -python -c++ zjb_py.i
-	$(_SWIG_ENV) ZBIND_MODULES=zjb python setup.py build_ext
+	$(_SWIG_ENV) ZBIND_MODULES=zjb $(VENV_PYTHON) setup.py build_ext
 
-build-zkr:
+build-zkr: $(BUILD_VENV)/.ready
 	@echo '\nBuilding zkr_py module only'
 	$(SWIG) -python -c++ zkr_py.i
-	$(_SWIG_ENV) ZBIND_MODULES=zkr python setup.py build_ext
+	$(_SWIG_ENV) ZBIND_MODULES=zkr $(VENV_PYTHON) setup.py build_ext
 
 # Run SWIG extenders in the C directory
 swig-extenders:
@@ -99,6 +108,7 @@ clean:
 	rm -f *.so
 	rm -f *.py[co]
 	rm -rf build/
+	rm -rf $(BUILD_VENV)
 	rm -rf ../../c/build-out/swig
 
 .PHONY: all help swig-wrappers swig-extenders build clean build-zusf build-zds build-zjb build-zkr wheel
