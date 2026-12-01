@@ -1,5 +1,34 @@
 # Miscellaneous Native Development Notes
 
+## Build directory on a dedicated zFS
+
+Use a dedicated 500-cylinder zFS at `~/zo-build` to keep builds out of your home filesystem.
+Run these Zowe CLI commands locally, replacing `zosmf_dev`, `YOURID`, and `/u/yourid` for your environment.
+The mount directory must be empty; use its absolute z/OS path.
+
+```sh
+zowe files create zfs YOURID.ZO.BUILD.ZFS \
+  --cyls-pri 500 --zosmf-profile zosmf_dev
+zowe files create dir /u/yourid/zo-build --zosmf-profile zosmf_dev
+zowe files mount fs YOURID.ZO.BUILD.ZFS /u/yourid/zo-build \
+  --mode rdwr --zosmf-profile zosmf_dev
+zowe files list fs --path /u/yourid/zo-build --zosmf-profile zosmf_dev
+```
+
+Confirm the listing shows your zFS mounted read/write. Add site-specific SMS classes or `--volumes` to the
+[create command](https://docs.zowe.org/stable/web_help/docs/zowe_zos-files_create_zos-file-system) if required.
+
+In the repository's local `config.yaml`, set `deployDir` in your active build profile to `~/zo-build`:
+
+```yaml
+deployDir: ~/zo-build
+```
+
+Run `npm run z:rebuild`. If testing with a custom `serverPath` in your SSH profile, use `~/zo-build/c/build-out`.
+
+`npm run z:delete` deletes the build contents and accepts `EDC5114I` (`EBUSY`) from the mounted root as a warning;
+the zFS stays mounted. After an IPL, check the mount before building and repeat the mount command if needed.
+
 ## Metal C/C/C++ & HLASM
 
 The following sections relate to code in the `native/c` folder.

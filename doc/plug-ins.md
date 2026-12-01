@@ -46,7 +46,7 @@ it is loaded.
 > These are fixed rules, not a configurable trust list: root and the invoking user are trusted, and no one else is.
 > Loading code owned by root or by yourself is not a cross-user privilege escalation; loading code owned by another
 > unprivileged identity is. Extending trust to a dedicated non-root installer identity via the platform ESM
-> (RACF/ACF2/TSS) is tracked separately in [zowe/zowex#1072](https://github.com/zowe/zowex/issues/1072), not
+> (RACF/ACF2/TSS) is tracked separately in [zowe/zowex#1072](https://github.com/zowe/zo/issues/1072), not
 > handled by a `zo`-managed config file.
 
 ## Command name reservations (built-in verb protection)

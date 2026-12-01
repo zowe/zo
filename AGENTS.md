@@ -82,7 +82,7 @@ public:
 ## Git workflow and PR instructions
 
 - Consider using Conventional Commits and isolating file changes by scope.
-- Add a new changelog entry in format: `- This sentence summarizes the changes of this pull request. [#Issue Number](https://github.com/zowe/zowex/issue/XXXX OR matching PR link)`
+- Add a new changelog entry in format: `- This sentence summarizes the changes of this pull request. [#Issue Number](https://github.com/zowe/zo/issue/XXXX OR matching PR link)`
   - Client-side changes go to `CHANGELOG.md` in the corresponding package.
   - Server-side changes go to `native/CHANGELOG.md`.
 - `npm run lint` and `npm run build` must pass before PR is ready.

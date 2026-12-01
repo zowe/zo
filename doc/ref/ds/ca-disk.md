@@ -70,7 +70,7 @@ ZO=/path/to/zo ./test.cadisk.sh
 
 ## Known Issues
 
-- **`zo data-set restore` returns success for non-archived data sets** — a data set that was never archived incorrectly reports "Data set restored". Tracked in [#1007](https://github.com/zowe/zowex/issues/1007). A placeholder test exists in `zo.ds.test.cpp` (`should fail to restore a data set that was never archived`) and will be activated once the fix is in place.
+- **`zo data-set restore` returns success for non-archived data sets** — a data set that was never archived incorrectly reports "Data set restored". Tracked in [#1007](https://github.com/zowe/zo/issues/1007). A placeholder test exists in `zo.ds.test.cpp` (`should fail to restore a data set that was never archived`) and will be activated once the fix is in place.
 
 ## Research Notes: JCL Approach Does Not Work
 

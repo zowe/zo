@@ -358,8 +358,8 @@ export const SshErrors: Record<string, ISshErrorDefinition> = {
                 title: "IBM z/OS Language Environment Runtime Messages - CEE3561S",
             },
             {
-                href: "https://github.com/zowe/zowex/issues/871",
-                title: "zowe/zowex#871 - Language Environment runtime requirements",
+                href: "https://github.com/zowe/zo/issues/871",
+                title: "zowe/zo#871 - Language Environment runtime requirements",
             },
         ],
     },
