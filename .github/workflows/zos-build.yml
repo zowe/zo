@@ -88,14 +88,13 @@ jobs:
               # Language Environment runtime level every consumer of this artifact must carry.
               # See native/c/compat/README.md and https://github.com/zowe/zo/issues/871.
               #
-              # \$PATH is escaped so it reaches config.yaml literally and is expanded by the z/OS
-              # shell, not by this runner's heredoc.
+              # \$PATH and \$TMPDIR are escaped so the z/OS shell expands them.
               # Use the downloaded SWIG when the host does not provide one.
               # Leave SWIG_LIB unset unless the downloaded library exists.
               preBuildCmd: |
                 export PATH=/usr/lpp/IBM/cnw/v2r1/openxl/bin:$deploy_dir/python/swig:\$PATH
                 export TMPDIR=/ZOWE/tmp
-                export PIP_CACHE_DIR=$TMPDIR/.pip-cache
+                export PIP_CACHE_DIR=\$TMPDIR/.pip-cache
                 if [ -d $deploy_dir/python/swig/Lib ]; then export SWIG_LIB=$deploy_dir/python/swig/Lib; fi
           EOF
 
