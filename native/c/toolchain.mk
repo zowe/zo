@@ -32,6 +32,10 @@ ASM=as
 #
 ZosMinLevel=zosv2r5
 
+#
+# Minimum hardware architecture level for $(ZosMinLevel).
+ZosMinArch=11
+
 TARGET_FLAGS=-mzos-target=$(ZosMinLevel)
 
 CPP_BND_BASE_FLAGS=-Wl,-bMAP $(TARGET_FLAGS) $(LDFLAGS)
@@ -54,7 +58,8 @@ MTL_BASE_OPTS=metal,\
  csect,\
  nose,\
  warn64,\
- optimize(2)
+ optimize(2),\
+ arch($(ZosMinArch))
 MTL_LIST_OPTS=,inlrpt,list,aggregate
 
 MTL_OPTS=$(MTL_BASE_OPTS)
@@ -81,7 +86,7 @@ ASM_FLAGS=-mRENT
 # Compilation flags
 #
 C_FLAGS_BASE=-fvisibility=default -c
-CPP_FLAGS_BASE=$(TARGET_FLAGS) -fvisibility=default -c -std=gnu++17 -fno-aligned-allocation -D_EXT -D_OPEN_SYS_FILE_EXT=1 -MD
+CPP_FLAGS_BASE=$(TARGET_FLAGS) -march=arch$(ZosMinArch) -fvisibility=default -c -std=gnu++17 -fno-aligned-allocation -D_EXT -D_OPEN_SYS_FILE_EXT=1 -MD
 SWIG_FLAGS_BASE=-DSWIG $(CPP_FLAGS_BASE)
 
 #
