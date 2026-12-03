@@ -61,21 +61,21 @@ the server.
 
 When selected, CI builds the bindings in a venv using `requirements-build.txt`
 and runs the binding tests in their own venv. After those tests pass, CI builds
-the wheel and runs the installed-wheel tests with the z/OS interpreter found on
-`PATH` before downloading it. CI then archives the wheel and its SHA-256 file
-in the `zowe-python-wheel` Actions artifact.
-The CI host only needs the selected IBM Python build runtime. Set the single `ZPY_PYTHON_ROOT` repository
-variable to its installation directory containing `bin/python` and `lib/`; the
-default in `scripts/buildTools.ts` is `/usr/lpp/IBM/cyp/v3r11/pyz`. The selected SDK
-must meet or exceed the shared baseline. Releases use the same single build runtime.
+the native ABI3 wheel and creates a `py3-none-any` compatibility copy. A separate
+step tests both wheels on z/OS using the previously uploaded test sources. CI
+archives both wheels and their SHA-256 files in the `zowe-python-wheel` Actions artifact.
+Set the `ZPY_PYTHON_ROOT` repository variable to the build interpreter's installation
+directory containing `bin/python` and `lib/`. The build default is
+`/usr/lpp/IBM/cyp/v3r11/pyz`. CI tests use `python` on the remote `PATH`. Set
+`ZPY_TEST_PYTHON_ROOT` when running the test command directly to choose another
+interpreter. Both interpreters must meet or exceed the shared baseline.
 
 To publish, run the existing **Release** workflow with an explicit `version`.
-It passes that version to the combined build, downloads the wheel from the same
-workflow run, verifies its checksum and Twine metadata, and uploads it to
-Zowe's `pypi-release-local` repository. A `dry-run` still builds, archives, and
-checks the wheel but skips the upload. Octorelease publishes the wheel and adds
-the wheel and checksum to the GitHub release assets. Nightly releases do not
-publish wheels.
+It passes that version to the combined build, downloads both wheels from the same
+workflow run, and checks their checksums and metadata with Twine. Octorelease
+publishes both wheels to Zowe's `pypi-release-local` repository and attaches the
+native ABI3 wheel to the GitHub release. A `dry-run` still builds, tests, archives,
+and checks both wheels. Nightly releases do not publish wheels.
 
 Publishing uses the existing `ARTIFACTORY_USERNAME` and `ARTIFACTORY_PASSWORD`
 GitHub secrets, available to the `release` environment. These credentials must
@@ -117,13 +117,21 @@ npm run z:python:wheel
 ```
 
 This command stages the current native and binding sources in a temporary
-directory on the configured z/OS host, builds the wheel and native prerequisites,
-then downloads the wheel and its SHA-256 file to the **project root
-`dist/`**. It verifies the download and removes its temporary local and remote
-directories, including the build venv. Existing remote sources remain available.
+directory on the configured z/OS host, builds both the native ABI3 wheel and
+the `py3-none-any` compatibility wheel, and downloads them and their SHA-256
+files to the **project root `dist/`**. Pass `--abi abi3` or `--abi none` after
+the npm `--` separator to produce just one wheel. The compatibility wheel
+keeps the native payload and minimum Python version and still requires
+GIL-enabled IBM CPython on z/OS.
+
+The command verifies the downloads and removes the temporary build directory
+and venv. It keeps the latest output in `.python-wheel-test/dist/` under the
+remote deployment. Run `npm run z:python:wheel:clean` to remove the retained
+wheels and test files on z/OS. Local downloads in `dist/` remain available.
 Generated native headers must already exist in the remote deployment's `c/chdsect`.
-Run `npm run z:python:wheel -- --test` to validate the installed wheel with the
-remote interpreter on `PATH` before downloading it, as CI does.
+To test the retained wheels, upload the test sources with `npm run z:upload`,
+then run `npm run z:python:wheel:test`. It tests every retained wheel. The wheel
+files remain available for subsequent test runs.
 
 The command is implemented in `scripts/buildTools.ts` and uses the active
 `config.yaml` profile's `sshProfile`, `deployDir`, and `preBuildCmd`, including
@@ -175,23 +183,9 @@ the deployed `c/` and `python/` directories; the npm wheel command stages it
 automatically.
 
 The target builds native prerequisites and SWIG wrappers, stages UTF-8 proxies,
-links one ABI3 copy of each extension, and writes the wheel to the bindings'
-`dist/`. The npm command downloads it to the project's root `dist/`. The existing
-`make build` workflow remains available.
-
-### Create a `none-any` copy
-
-For a z/OS-only index requiring generic tags, run locally with Python 3 and
-`wheel>=0.45.1`:
-
-```sh
-npm run z:python:wheel:compat -- /path/to/zo-1.0.2-cp311-abi3-os390_29_00_3932.zos.whl
-```
-
-This writes a `py3-none-any` wheel and checksum to `dist/compat/`
-(`--outdir` overrides), preserving the original and minimum Python version.
-The copy still requires GIL-enabled IBM CPython on z/OS and is excluded from
-normal releases and PR uploads.
+links one ABI3 copy of each extension, and writes both wheels to the bindings'
+`dist/`. Set `WHEEL_ARGS=--abi=abi3` or `WHEEL_ARGS=--abi=none` to produce just
+one wheel. The existing `make build` workflow remains available.
 
 ### Verify the installed wheel
 
@@ -203,6 +197,8 @@ writable directory if the default temporary filesystem has insufficient space:
 python test/run_wheel_tests.py /path/to/zo-1.0.2-cp311-abi3-os390_29_00_3932.zos.whl
 python test/run_wheel_tests.py /path/to/zo-1.0.2-cp311-abi3-os390_29_00_3932.zos.whl --functional --owner YOURID
 ```
+
+Pass a directory to test each `zo-*.whl` file in it in its own venv.
 
 The first command tests installation, wheel metadata, shared native module locations,
 UTF-8 USS reads, and SWIG lifetimes. The second also creates disposable dataset,
@@ -225,8 +221,8 @@ download links. It uses the current Git commit for the artifact build tag, for
 example `zo-1.0.2-1pr1181gabcdef12-cp311-abi3-os390_29_00_3932.zos.whl`, and generates a matching
 SHA-256 file. It does not rebuild or test the artifacts.
 
-Posting requires an authenticated GitHub CLI (`gh`). Keep only the wheel you
-intend to post in `dist/`; multiple wheels cause an error. Move
+Posting requires an authenticated GitHub CLI (`gh`). Keep only the native wheel
+you intend to post in `dist/`; multiple native wheels cause an error. Move
 `zbind_bin_dist.tar.gz` out of `dist/` to omit the tarball from the upload.
 
 ## Available Functions

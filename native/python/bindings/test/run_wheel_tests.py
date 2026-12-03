@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install a wheel in a fresh venv and test it away from the source package."""
+"""Install each wheel in a fresh venv and test it away from the source package."""
 
 import argparse
 import os
@@ -17,20 +17,9 @@ def run_logged(command, work, env):
         subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("wheel", type=Path)
-    parser.add_argument("--functional", action="store_true", help="Include dataset, job and key-ring lifecycle tests")
-    parser.add_argument("--owner", help="z/OS user ID for functional test resources")
-    parser.add_argument("--keep-venv", action="store_true", help="Preserve the installed test environment")
-    args = parser.parse_args()
-    if sys.platform not in ("zos", "os390"):
-        parser.error("Run with the target IBM Python interpreter on z/OS")
-    if not args.wheel.is_file():
-        parser.error("Wheel file does not exist")
-    if args.functional and (not args.owner or not re.fullmatch(r"[A-Z@$#][A-Z0-9@$#]{0,7}", args.owner)):
-        parser.error("Functional tests require --owner with an uppercase z/OS user ID")
-    wheel = args.wheel.resolve()
+def test_wheel(wheel, args):
+    wheel = wheel.resolve()
+    print(f"Testing wheel: {wheel.name}", flush=True)
     work = Path(tempfile.mkdtemp(prefix="zbind-wheel-tests-"))
     print(f"Validation artifacts: {work}", flush=True)
     env = os.environ.copy()
@@ -88,6 +77,24 @@ assert not matches, "Scratch dataset prefix already exists"
     subprocess.run([python, "-c", "import zds_py, zjb_py, zusf_py, zkr_py"], cwd=tests, env=env, check=True)
     if not args.keep_venv:
         shutil.rmtree(work / "venv")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("wheel", type=Path, help="A wheel file or directory of zo wheels")
+    parser.add_argument("--functional", action="store_true", help="Include dataset, job and key-ring lifecycle tests")
+    parser.add_argument("--owner", help="z/OS user ID for functional test resources")
+    parser.add_argument("--keep-venv", action="store_true", help="Preserve the installed test environment")
+    args = parser.parse_args()
+    if sys.platform not in ("zos", "os390"):
+        parser.error("Run with the target IBM Python interpreter on z/OS")
+    if args.functional and (not args.owner or not re.fullmatch(r"[A-Z@$#][A-Z0-9@$#]{0,7}", args.owner)):
+        parser.error("Functional tests require --owner with an uppercase z/OS user ID")
+    wheels = [args.wheel] if args.wheel.is_file() else sorted(path for path in args.wheel.glob("zo-*.whl") if path.is_file())
+    if not wheels:
+        parser.error(f"No zo wheels found at {args.wheel}")
+    for wheel in wheels:
+        test_wheel(wheel, args)
 
 
 if __name__ == "__main__":

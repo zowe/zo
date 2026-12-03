@@ -1180,32 +1180,81 @@ async function artifacts(connection: Client, packageAll: boolean) {
 }
 
 const pythonWheelDownloadSource = `import base64, hashlib, json, pathlib, sys
-files = list(pathlib.Path(sys.argv[1]).glob('*.whl'))
-if len(files) != 1:
-    raise RuntimeError('Expected exactly one built wheel')
-wheel = files[0]
-data = wheel.read_bytes()
-print(json.dumps({'name':wheel.name, 'sha256':hashlib.sha256(data).hexdigest(), 'data':base64.b64encode(data).decode()}))
+wheels = []
+for wheel in sorted(pathlib.Path(sys.argv[1]).glob('zo-*.whl')):
+    data = wheel.read_bytes()
+    wheels.append({'name':wheel.name, 'sha256':hashlib.sha256(data).hexdigest(), 'data':base64.b64encode(data).decode()})
+print(json.dumps(wheels))
 `;
 
 function quoteWheelShell(value: string): string {
     return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
-async function buildPythonWheel(connection: Client, config: IConfig, testWheel: boolean): Promise<void> {
+function wheelPython(pythonRoot: string): string {
+    const pythonPath = `${pythonRoot.replace(/\/$/, "")}/bin/python`;
+    if (!pythonPath.startsWith("/") && !pythonPath.startsWith("~/")) {
+        throw new Error("The Python installation root must be an absolute USS path or start with ~/");
+    }
+    return pythonPath.startsWith("~/")
+        ? `"$HOME"${quoteWheelShell(pythonPath.slice(1))}`
+        : quoteWheelShell(pythonPath);
+}
+
+async function downloadPythonWheels(
+    run: (command: string) => Promise<string>,
+    python: string,
+    { remoteDir, count }: { remoteDir: string; count: number },
+) {
+    const output = await run(`${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(remoteDir)}`);
+    const wheels = JSON.parse(output.trimEnd().split("\n").at(-1)?.trim() ?? "") as Array<{
+        name: string;
+        sha256: string;
+        data: string;
+    }>;
+    if (wheels.length !== count) {
+        throw new Error(`Expected ${count} built Python wheel(s), found ${wheels.length}`);
+    }
+    const dist = path.resolve(__dirname, "../dist");
+    fs.mkdirSync(dist, { recursive: true });
+    for (const wheel of wheels) {
+        if (path.basename(wheel.name) !== wheel.name || !wheel.name.endsWith(".whl")) {
+            throw new Error("Invalid wheel filename");
+        }
+        const bytes = Buffer.from(wheel.data, "base64");
+        if (crypto.createHash("sha256").update(bytes).digest("hex") !== wheel.sha256) {
+            throw new Error("Wheel checksum mismatch");
+        }
+        const file = path.join(dist, wheel.name);
+        const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+        try {
+            fs.writeFileSync(temporary, bytes);
+            fs.renameSync(temporary, file);
+        } finally {
+            fs.rmSync(temporary, { force: true });
+        }
+        fs.writeFileSync(`${file}.sha256`, `${wheel.sha256}  ${wheel.name}\n`);
+        console.log(`Downloaded dist/${wheel.name}\nSHA-256: ${wheel.sha256}`);
+    }
+}
+
+function wheelDeployDir(deployDir: string) {
+    return (deployDir || ".").replace(/^-/, "./-").replace(/\/+$/, "");
+}
+
+function retainedWheelStage(deployDir: string) {
+    return `${wheelDeployDir(deployDir)}/.python-wheel-test`;
+}
+
+async function buildPythonWheel(connection: Client, config: IConfig) {
+    const abiIndex = args.indexOf("--abi");
+    const abi = abiIndex >= 0 ? `--abi=${args[abiIndex + 1] ?? ""}` : args.find((arg) => arg.startsWith("--abi="));
     const root = path.resolve(__dirname, "..");
     const run = (command: string) =>
         runCommandInShell(connection, command, { stepName: "Python wheel command", streamOutput: false });
-    const lastLine = (output: string) => output.trimEnd().split("\n").at(-1)?.trim() ?? "";
-    const pythonRoot =
-        process.env.ZPY_PYTHON_ROOT || (config.pythonEnv?.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/v3r11/pyz");
-    const pythonPath = `${pythonRoot.replace(/\/$/, "")}/bin/python`;
-    if (!pythonPath.startsWith("/") && !pythonPath.startsWith("~/")) {
-        throw new Error("ZPY_PYTHON_ROOT must be an absolute USS path or start with ~/");
-    }
-    const python = pythonPath.startsWith("~/")
-        ? `"$HOME"${quoteWheelShell(pythonPath.slice(1))}`
-        : quoteWheelShell(pythonPath);
+    const python = wheelPython(
+        process.env.ZPY_PYTHON_ROOT || (config.pythonEnv?.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/v3r11/pyz"),
+    );
     const tracked = childProcess
         .execFileSync("git", ["ls-files", "-z", "--", "native/c", "native/asmmac"], { cwd: root, encoding: "utf8" })
         .split("\0")
@@ -1221,18 +1270,18 @@ async function buildPythonWheel(connection: Client, config: IConfig, testWheel: 
         "_zbind_loader.py",
     ];
     const interfaces = fs.readdirSync(path.join(root, bindings)).filter((name) => /\.(cpp|hpp|i)$/.test(name));
-    const testFiles = ["test/run_wheel_tests.py", "test/test_wheel_installation.py", "test/test_swig_lifetimes.py"];
     const files = [
         ...tracked,
         ...utf8Files,
-        ...[...buildFiles, ...interfaces, ...(testWheel ? testFiles : [])].map((name) => `${bindings}/${name}`),
+        ...[...buildFiles, ...interfaces].map((name) => `${bindings}/${name}`),
         "LICENSE",
         "package.json",
     ];
     console.log("Staging current sources for the Python wheel...");
-    const deployDir = (config.deployDir || ".").replace(/^-/, "./-").replace(/\/+$/, "");
+    const deployDir = wheelDeployDir(config.deployDir);
     const stage = `${deployDir}/.python-wheel-${crypto.randomUUID()}`;
     const stagedBindings = `${stage}/${bindings}`;
+    const wheelDir = `${stagedBindings}/dist`;
     await run(`mkdir ${quoteWheelShell(stage)}`);
     try {
         const directories = [...new Set(files.map((file) => path.posix.dirname(`${stage}/${file}`)))];
@@ -1257,56 +1306,42 @@ async function buildPythonWheel(connection: Client, config: IConfig, testWheel: 
         await run(`cp -R ${quoteWheelShell(headers)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`);
         console.log("Building the ABI3 wheel with the selected IBM Python installation...");
         const buildOutput = await run(
-            `${python} ${quoteWheelShell(`${stagedBindings}/package_wheel.py`)} --prepare-build`,
+            `${python} ${quoteWheelShell(`${stagedBindings}/package_wheel.py`)} --prepare-build${abi ? ` ${quoteWheelShell(abi)}` : ""}`,
         );
         for (const line of buildOutput.split(/\r?\n/)) {
             if (line.startsWith("Wheel build runtime: ")) {
                 console.log(line);
             }
         }
-        if (testWheel) {
-            await testPythonWheel(connection, stage, stagedBindings);
-        }
-        const result = JSON.parse(
-            lastLine(
-                await run(
-                    `${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(`${stagedBindings}/dist`)}`,
-                ),
-            ),
-        ) as {
-            name: string;
-            sha256: string;
-            data: string;
-        };
-        if (path.basename(result.name) !== result.name || !result.name.endsWith(".whl"))
-            throw new Error("Invalid wheel filename");
-        const bytes = Buffer.from(result.data, "base64");
-        if (crypto.createHash("sha256").update(bytes).digest("hex") !== result.sha256)
-            throw new Error("Wheel checksum mismatch");
-        const dist = path.join(root, "dist");
-        fs.mkdirSync(dist, { recursive: true });
-        const file = path.join(dist, result.name);
-        const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-        try {
-            fs.writeFileSync(temporary, bytes);
-            fs.renameSync(temporary, file);
-        } finally {
-            fs.rmSync(temporary, { force: true });
-        }
-        fs.writeFileSync(`${file}.sha256`, `${result.sha256}  ${result.name}\n`);
-        console.log(`Downloaded ${path.relative(root, file)}\nSHA-256: ${result.sha256}`);
+        await downloadPythonWheels(run, python, { remoteDir: wheelDir, count: abi ? 1 : 2 });
+        const testStage = retainedWheelStage(config.deployDir);
+        const retainedDist = quoteWheelShell(`${testStage}/dist`);
+        const previousDist = quoteWheelShell(`${stage}/previous-dist`);
+        await run(
+            [
+                `mkdir -p ${quoteWheelShell(testStage)} || exit 1`,
+                `if [ -d ${retainedDist} ]; then mv ${retainedDist} ${previousDist} || exit 1; fi`,
+                `mv ${quoteWheelShell(wheelDir)} ${retainedDist} || {`,
+                `    if [ -d ${previousDist} ]; then mv ${previousDist} ${retainedDist}; fi`,
+                "    exit 1",
+                "}",
+            ].join("\n"),
+        );
     } finally {
         await run(`rm -rf ${quoteWheelShell(stage)}`);
     }
 }
 
-async function testPythonWheel(connection: Client, stage: string, stagedBindings: string) {
+async function testPythonWheel(connection: Client, config: IConfig) {
+    const pythonRoot = process.env.ZPY_TEST_PYTHON_ROOT || config.pythonEnv?.ZPY_TEST_PYTHON_ROOT;
+    const python = pythonRoot ? wheelPython(pythonRoot) : "python";
+    const stage = retainedWheelStage(config.deployDir);
+    const runner = quoteWheelShell(`${deployDirs.pythonTestDir}/run_wheel_tests.py`);
+    const test = `TMPDIR=${quoteWheelShell(stage)} PYTHONIOENCODING=utf-8 ${python} ${runner} ${quoteWheelShell(`${stage}/dist`)}`;
     await runCommandInShell(
         connection,
-        `printf 'Wheel test runtime: ' && python --version && ` +
-            `TMPDIR=${quoteWheelShell(stage)} PYTHONIOENCODING=utf-8 python ` +
-            `${quoteWheelShell(`${stagedBindings}/test/run_wheel_tests.py`)} ${quoteWheelShell(`${stagedBindings}/dist/`)}*.whl`,
-        { stepName: "Testing the installed Python wheel", streamOutput: true },
+        `printf 'Wheel test runtime: ' && ${python} --version && ${test}`,
+        { stepName: "Testing the installed Python wheels", streamOutput: true },
     );
 }
 
@@ -2107,7 +2142,9 @@ function postPrecompiledBindings(prNumber: string) {
 
     const distDir = path.dirname(TARBALL);
     const wheels = fs.existsSync(distDir)
-        ? fs.readdirSync(distDir).filter((name) => name.startsWith("zo-") && name.endsWith(".whl"))
+        ? fs.readdirSync(distDir).filter(
+              (name) => name.startsWith("zo-") && name.endsWith(".whl") && !name.endsWith("-py3-none-any.whl"),
+          )
         : [];
     if (wheels.length > 1) {
         throw new Error(
@@ -2270,7 +2307,15 @@ async function main() {
                 await installSwigRelease(sshClient);
                 break;
             case "python:wheel":
-                await buildPythonWheel(sshClient, config, args.includes("--test"));
+                await buildPythonWheel(sshClient, config);
+                break;
+            case "python:wheel:clean":
+                await runCommandInShell(sshClient, `rm -rf ${quoteWheelShell(retainedWheelStage(config.deployDir))}`, {
+                    stepName: "Removing retained Python wheels and test files",
+                });
+                break;
+            case "python:wheel:test":
+                await testPythonWheel(sshClient, config);
                 break;
             case "python:pack":
                 await packPrecompiled(sshClient);

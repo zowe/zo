@@ -309,13 +309,17 @@ jobs:
           path: native/python/bindings/test/pybi_results.xml
           if-no-files-found: ignore
 
-      - name: Build and Test Python Wheel
+      - name: Build Python Wheels
         if: ${{ steps.python.outputs.build == 'true' }}
-        run: npm run z:python:wheel -- --test
+        run: npm run z:python:wheel
         env:
           ZPY_PYTHON_ROOT: ${{ vars.ZPY_PYTHON_ROOT }}
 
-      - name: Archive Python Wheel
+      - name: Smoke Test Python Wheels
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: npm run z:python:wheel:test
+
+      - name: Archive Python Wheels
         if: ${{ steps.python.outputs.build == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

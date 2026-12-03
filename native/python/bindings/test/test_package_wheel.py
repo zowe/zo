@@ -37,7 +37,15 @@ class BuildPythonTests(unittest.TestCase):
                     patch.object(package_wheel.sysconfig, "get_python_version", return_value=version):
                 self.build.reset_mock()
                 package_wheel.main()
-                self.build.assert_called_once_with()
+                self.build.assert_called_once_with(None)
+
+    def test_passes_the_selected_abi_to_prepare_build(self):
+        with patch.object(package_wheel.sysconfig, "get_python_version", return_value=PYTHON_VERSION):
+            for abi in ("abi3", "none"):
+                self.build.reset_mock()
+                with patch.object(sys, "argv", ["package_wheel.py", "--prepare-build", "--abi", abi]):
+                    package_wheel.main()
+                self.build.assert_called_once_with(abi)
 
     def test_rejects_build_python_outside_the_abi3_range(self):
         major, minor = PYTHON_MIN_VERSION
@@ -134,8 +142,8 @@ class NoneAnyWheelTests(unittest.TestCase):
             root = Path(directory).resolve()
             source = self.create_wheel(root, f"{PYTHON_TAG}-abi3-os390_29_00_3932.zos")
             original = source.read_bytes()
-            result = package_wheel.create_none_any_wheel(source, root / "compat")
-            self.assertEqual(result, root / "compat/zo-1.0.2-py3-none-any.whl")
+            result = package_wheel.create_none_any_wheel(source, root)
+            self.assertEqual(result, root / "zo-1.0.2-py3-none-any.whl")
             self.assertEqual(source.read_bytes(), original)
             with zipfile.ZipFile(source) as before, WheelFile(result) as after:
                 for entry in before.infolist():

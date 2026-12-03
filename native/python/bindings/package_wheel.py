@@ -21,7 +21,7 @@ from package_metadata import PYTHON_MIN_VERSION, PYTHON_VERSION, PYTHON_TAG, val
 MODULES = ("zusf_py", "zds_py", "zjb_py", "zkr_py")
 
 
-def prepare_build():
+def prepare_build(abi):
     """Prepare an isolated build venv and invoke the normal Makefile wheel target."""
     bindings = Path(__file__).resolve().parent
     root = bindings.parents[2]
@@ -36,8 +36,10 @@ def prepare_build():
     subprocess.run(["chtag", "-t", "-c", "UTF-8", str(requirements)], check=True)
     subprocess.run([python, "-m", "pip", "install", "--quiet", "-r", str(requirements)],
                    stdin=subprocess.DEVNULL, check=True)
-    subprocess.run(["make", "wheel", "PYTHON=" + python],
-                   cwd=bindings, stdin=subprocess.DEVNULL, check=True)
+    command = ["make", "wheel", "PYTHON=" + python]
+    if abi:
+        command.append(f"WHEEL_ARGS=--abi={abi}")
+    subprocess.run(command, cwd=bindings, stdin=subprocess.DEVNULL, check=True)
 
 
 def wheel_platforms(override=None):
@@ -120,6 +122,8 @@ def create_none_any_wheel(source, outdir):
         shutil.copyfile(source, staged)
         filename = tags(str(staged), python_tags="py3", abi_tags="none", platform_tags="any")
         retagged = Path(work) / filename
+        if sys.platform in ("zos", "os390"):
+            subprocess.run(["chtag", "-b", str(retagged)], check=True)
         digest = hashlib.sha256(retagged.read_bytes()).hexdigest()
         checksum = retagged.with_name(filename + ".sha256")
         checksum.write_text(f"{digest}  {filename}\n", encoding="utf-8")
@@ -135,36 +139,37 @@ def main():
     modes.add_argument("--prepare-build", action="store_true",
                        help="Set up an isolated build environment and run make wheel")
     modes.add_argument("--none-any", type=Path,
-                       help="Create a py3-none-any copy of an existing z/OS ABI3 wheel without rebuilding")
+                       help="Retag an existing z/OS ABI3 wheel")
+    parser.add_argument("--abi", choices=("abi3", "none"), help="Build only the selected ABI (default: both)")
     parser.add_argument("--outdir", type=Path,
-                        help="Output directory (default: dist, or dist/compat for --none-any)")
+                        help="Output directory (default: dist)")
     parser.add_argument("--license-file", type=Path, default=Path(__file__).resolve().parents[3] / "LICENSE")
     parser.add_argument("--platform",
                         help="Override the build-platform and zos tags; separate multiple tags with dots")
     args = parser.parse_args()
+    if (sys.platform not in ("zos", "os390") or sys.implementation.name != "cpython"
+            or sys.version_info.major != 3 or sysconfig.get_config_var("Py_GIL_DISABLED")):
+        parser.error("Use GIL-enabled IBM z/OS Python 3")
     if args.none_any:
         try:
-            wheel = create_none_any_wheel(args.none_any, args.outdir or Path("dist/compat"))
+            wheel = create_none_any_wheel(args.none_any, args.outdir or Path("dist"))
         except (OSError, ValueError) as error:
             parser.error(str(error))
         print(f"Created z/OS-only none-any wheel: {wheel}")
         print(f"Checksum: {wheel}.sha256")
         return
-    if (sys.platform not in ("zos", "os390") or sys.implementation.name != "cpython"
-            or sys.version_info.major != 3 or sysconfig.get_config_var("Py_GIL_DISABLED")):
-        parser.error("Build with GIL-enabled IBM z/OS Python 3")
     try:
         validate_build_python(sysconfig.get_python_version())
     except RuntimeError as error:
         parser.error(str(error))
     if args.prepare_build:
-        prepare_build()
+        prepare_build(args.abi)
         return
     if not args.license_file.is_file():
         parser.error("License file is missing; use --license-file for a deployment without the repo root")
     bindings = Path(__file__).resolve().parent
     os.chdir(bindings)
-    args.outdir = (args.outdir or Path("dist")).resolve()
+    outdir = (args.outdir or Path("dist")).resolve()
     args.license_file = args.license_file.resolve()
     env = os.environ.copy()
     env["ZBIND_ABI3"] = "1"
@@ -175,8 +180,12 @@ def main():
         subprocess.run([sys.executable, "-m", "build", "--wheel", "--no-isolation",
                         "--outdir", str(work / "dist")], cwd=bindings, env=env, check=True)
         base = next((work / "dist").glob("*.whl"))
+        args.outdir = work / "abi3" if args.abi == "none" else outdir
         wheel = assemble_wheel(base, args)
-        print(f"Created {wheel}")
+        if args.abi != "none":
+            print(f"Created {wheel}")
+        if args.abi != "abi3":
+            print(f"Created {create_none_any_wheel(wheel, outdir)}")
 
 
 if __name__ == "__main__":
