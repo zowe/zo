@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--owner", help="z/OS user ID for functional test resources")
     parser.add_argument("--keep-venv", action="store_true", help="Preserve the installed test environment")
     args = parser.parse_args()
-    if sys.platform != "zos":
+    if sys.platform not in ("zos", "os390"):
         parser.error("Run with the target IBM Python interpreter on z/OS")
     if not args.wheel.is_file():
         parser.error("Wheel file does not exist")

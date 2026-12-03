@@ -1192,7 +1192,7 @@ function quoteWheelShell(value: string): string {
     return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
-async function buildPythonWheel(connection: Client, config: IConfig): Promise<void> {
+async function buildPythonWheel(connection: Client, config: IConfig, testWheel: boolean): Promise<void> {
     const root = path.resolve(__dirname, "..");
     const run = (command: string) =>
         runCommandInShell(connection, command, { stepName: "Python wheel command", streamOutput: false });
@@ -1221,16 +1221,18 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
         "_zbind_loader.py",
     ];
     const interfaces = fs.readdirSync(path.join(root, bindings)).filter((name) => /\.(cpp|hpp|i)$/.test(name));
+    const testFiles = ["test/run_wheel_tests.py", "test/test_wheel_installation.py", "test/test_swig_lifetimes.py"];
     const files = [
         ...tracked,
         ...utf8Files,
-        ...[...buildFiles, ...interfaces].map((name) => `${bindings}/${name}`),
+        ...[...buildFiles, ...interfaces, ...(testWheel ? testFiles : [])].map((name) => `${bindings}/${name}`),
         "LICENSE",
         "package.json",
     ];
     console.log("Staging current sources for the Python wheel...");
     const deployDir = (config.deployDir || ".").replace(/^-/, "./-").replace(/\/+$/, "");
     const stage = `${deployDir}/.python-wheel-${crypto.randomUUID()}`;
+    const stagedBindings = `${stage}/${bindings}`;
     await run(`mkdir ${quoteWheelShell(stage)}`);
     try {
         const directories = [...new Set(files.map((file) => path.posix.dirname(`${stage}/${file}`)))];
@@ -1255,17 +1257,20 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
         await run(`cp -R ${quoteWheelShell(headers)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`);
         console.log("Building the ABI3 wheel with the selected IBM Python installation...");
         const buildOutput = await run(
-            `${python} ${quoteWheelShell(`${stage}/${bindings}/package_wheel.py`)} --prepare-build`,
+            `${python} ${quoteWheelShell(`${stagedBindings}/package_wheel.py`)} --prepare-build`,
         );
         for (const line of buildOutput.split(/\r?\n/)) {
             if (line.startsWith("Wheel build runtime: ")) {
                 console.log(line);
             }
         }
+        if (testWheel) {
+            await testPythonWheel(connection, stage, stagedBindings);
+        }
         const result = JSON.parse(
             lastLine(
                 await run(
-                    `${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(`${stage}/${bindings}/dist`)}`,
+                    `${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(`${stagedBindings}/dist`)}`,
                 ),
             ),
         ) as {
@@ -1293,6 +1298,16 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
     } finally {
         await run(`rm -rf ${quoteWheelShell(stage)}`);
     }
+}
+
+async function testPythonWheel(connection: Client, stage: string, stagedBindings: string) {
+    await runCommandInShell(
+        connection,
+        `printf 'Wheel test runtime: ' && python --version && ` +
+            `TMPDIR=${quoteWheelShell(stage)} PYTHONIOENCODING=utf-8 python ` +
+            `${quoteWheelShell(`${stagedBindings}/test/run_wheel_tests.py`)} ${quoteWheelShell(`${stagedBindings}/dist/`)}*.whl`,
+        { stepName: "Testing the installed Python wheel", streamOutput: true },
+    );
 }
 
 /**
@@ -2255,7 +2270,7 @@ async function main() {
                 await installSwigRelease(sshClient);
                 break;
             case "python:wheel":
-                await buildPythonWheel(sshClient, config);
+                await buildPythonWheel(sshClient, config, args.includes("--test"));
                 break;
             case "python:pack":
                 await packPrecompiled(sshClient);

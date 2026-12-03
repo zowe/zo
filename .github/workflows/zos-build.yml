@@ -309,9 +309,9 @@ jobs:
           path: native/python/bindings/test/pybi_results.xml
           if-no-files-found: ignore
 
-      - name: Build Python Wheel
+      - name: Build and Test Python Wheel
         if: ${{ steps.python.outputs.build == 'true' }}
-        run: npm run z:python:wheel
+        run: npm run z:python:wheel -- --test
         env:
           ZPY_PYTHON_ROOT: ${{ vars.ZPY_PYTHON_ROOT }}
 

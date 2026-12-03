@@ -60,8 +60,10 @@ Versioned releases always include Python. Nightly debug builds only build and te
 the server.
 
 When selected, CI builds the bindings in a venv using `requirements-build.txt`
-and runs the binding tests in their own venv. After the tests pass, CI builds
-the wheel and archives it with its SHA-256 file in the `zowe-python-wheel` Actions artifact.
+and runs the binding tests in their own venv. After those tests pass, CI builds
+the wheel and runs the installed-wheel tests with the z/OS interpreter found on
+`PATH` before downloading it. CI then archives the wheel and its SHA-256 file
+in the `zowe-python-wheel` Actions artifact.
 The CI host only needs the selected IBM Python build runtime. Set the single `ZPY_PYTHON_ROOT` repository
 variable to its installation directory containing `bin/python` and `lib/`; the
 default in `scripts/buildTools.ts` is `/usr/lpp/IBM/cyp/v3r11/pyz`. The selected SDK
@@ -120,6 +122,8 @@ then downloads the wheel and its SHA-256 file to the **project root
 `dist/`**. It verifies the download and removes its temporary local and remote
 directories, including the build venv. Existing remote sources remain available.
 Generated native headers must already exist in the remote deployment's `c/chdsect`.
+Run `npm run z:python:wheel -- --test` to validate the installed wheel with the
+remote interpreter on `PATH` before downloading it, as CI does.
 
 The command is implemented in `scripts/buildTools.ts` and uses the active
 `config.yaml` profile's `sshProfile`, `deployDir`, and `preBuildCmd`, including
