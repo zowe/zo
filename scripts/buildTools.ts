@@ -1211,11 +1211,10 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
         .split("\0")
         .filter(Boolean);
     const bindings = "native/python/bindings";
+    // Python packaging tools read these files as UTF-8.
+    const utf8Files = new Set(["setup.py", "setup.cfg", "pyproject.toml"].map((file) => `${bindings}/${file}`));
     const buildFiles = [
         "Makefile",
-        "setup.py",
-        "setup.cfg",
-        "pyproject.toml",
         "requirements-build.txt",
         "package_metadata.py",
         "package_wheel.py",
@@ -1224,6 +1223,7 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
     const interfaces = fs.readdirSync(path.join(root, bindings)).filter((name) => /\.(cpp|hpp|i)$/.test(name));
     const files = [
         ...tracked,
+        ...utf8Files,
         ...[...buildFiles, ...interfaces].map((name) => `${bindings}/${name}`),
         "LICENSE",
         "package.json",
@@ -1242,7 +1242,7 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
             for (const file of files) {
                 await promisify(pipeline)(
                     fs.createReadStream(path.join(root, file)),
-                    new AsciiToEbcdicTransform(),
+                    utf8Files.has(file) ? new PassThrough() : new AsciiToEbcdicTransform(),
                     sftp.createWriteStream(`${stage}/${file}`),
                 );
             }
@@ -1250,6 +1250,7 @@ async function buildPythonWheel(connection: Client, config: IConfig): Promise<vo
             sftp.end();
         }
         await run(`chtag -R -t -c IBM-1047 ${quoteWheelShell(stage)}`);
+        await run(`chtag -t -c UTF-8 ${[...utf8Files].map((file) => quoteWheelShell(`${stage}/${file}`)).join(" ")}`);
         const headers = `${deployDir}/c/chdsect`;
         await run(`cp -R ${quoteWheelShell(headers)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`);
         console.log("Building the ABI3 wheel with the selected IBM Python installation...");
