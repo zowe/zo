@@ -124,23 +124,28 @@ describe("SessionContext", () => {
             expect(disposeSpy).not.toHaveBeenCalled();
         });
 
-        it("defers disposal until an in-flight connect settles, then disposes it", async () => {
+        it("disposes the connection immediately and rejects all pending callers", async () => {
+            const started = new DeferredPromise<void>();
             const gate = new DeferredPromise<void>();
-            vi.spyOn(NodeSSH.prototype, "connect").mockImplementation(() => gate.promise as any);
+            vi.spyOn(NodeSSH.prototype, "connect").mockImplementation(() => {
+                started.resolve();
+                return gate.promise as any;
+            });
             const disposeSpy = vi.spyOn(NodeSSH.prototype, "dispose").mockImplementation(() => {});
             const ctx = new SessionContext(new SshSession(fakeSession));
 
-            const acquiring = ctx.getSsh();
-            ctx[Symbol.dispose](); // dispose while the connect is still pending
+            const acquiring = Promise.allSettled([ctx.getSsh(), ctx.getSsh()]);
+            await started.promise;
+            ctx[Symbol.dispose]();
 
-            expect(disposeSpy).not.toHaveBeenCalled();
+            expect(disposeSpy).toHaveBeenCalledOnce();
+            const failure = {
+                status: "rejected",
+                reason: expect.objectContaining({ message: expect.stringContaining("disposed") }),
+            };
+            expect(await acquiring).toEqual([failure, failure]);
 
             gate.resolve();
-            await acquiring;
-            // The dispose-on-settle continuation runs as a microtask after connect resolves.
-            await Promise.resolve();
-
-            expect(disposeSpy).toHaveBeenCalledTimes(1);
         });
 
         it("cleans up without an unhandled rejection when the in-flight connect fails", async () => {
@@ -154,6 +159,7 @@ describe("SessionContext", () => {
                 const ctx = new SessionContext(new SshSession(fakeSession));
 
                 const acquiring = ctx.getSsh().catch(() => undefined);
+                await Promise.resolve();
                 expect(() => ctx[Symbol.dispose]()).not.toThrow();
 
                 gate.reject(new Error("connection refused"));

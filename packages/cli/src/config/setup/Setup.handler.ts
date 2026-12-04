@@ -54,9 +54,7 @@ export default class ServerInstallHandler implements ICommandHandler {
         });
 
         if (!profile) {
-            params.response.console.error(
-                "SSH setup cancelled or unable to validate config. Please check credentials for the selected profile.",
-            );
+            params.response.console.error("SSH setup cancelled or unable to validate the selected profile.");
             return;
         }
 

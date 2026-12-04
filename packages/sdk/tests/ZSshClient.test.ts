@@ -11,10 +11,11 @@
 
 import { EventEmitter, Readable } from "node:stream";
 import { Censor, Logger } from "@zowe/imperative";
-import { type ISshSession, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
-import { Client, type ClientCallback, type ConnectConfig } from "ssh2";
+import { type ISshSession, SshKnownHosts, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
+import { Client, type ClientCallback, type ConnectConfig, type HostVerifier } from "ssh2";
 import type { ReadableStreamRpc } from "../lib";
 import type { CommandRequest, RpcRequest, RpcResponse } from "../src/doc";
+import { SshAuthenticationError } from "../src/SshErrors";
 import * as sshRs from "../src/ssh-rs";
 import { ZSshClient } from "../src/ZSshClient";
 import { ZSshUtils } from "../src/ZSshUtils";
@@ -34,11 +35,15 @@ const fakeSession: ISshSession = {
 function setupMockSshClient(options?: {
     connectEvent?: "ready" | "error" | "close" | "closeBeforeReady";
     connectError?: Error;
+    handshakeComplete?: boolean;
     sshStream?: any;
     mockExecAsync?: boolean;
 }) {
     const sshStream = options?.sshStream ?? new EventEmitter();
     const connectSpy = vi.spyOn(Client.prototype, "connect").mockImplementation(function (_config: ConnectConfig) {
+        if (options?.handshakeComplete) {
+            this.emit("handshake", {} as any);
+        }
         if (options?.connectEvent === "error") {
             this.emit("error", options.connectError ?? new Error("bad ssh"));
         } else if (options?.connectEvent === "close") {
@@ -100,6 +105,52 @@ describe("ZSshClient", () => {
             await expect(ZSshClient.create(new SshSession(fakeSession))).rejects.toThrow(sshError);
         });
 
+        it.each([
+            { handshakeComplete: false, verified: true, level: "client-authentication", classified: false },
+            { handshakeComplete: true, verified: false, level: "client-authentication", classified: false },
+            { handshakeComplete: true, verified: true, level: undefined, classified: false },
+            { handshakeComplete: true, verified: true, level: "handshake", classified: false },
+            { handshakeComplete: true, verified: true, level: "client-authentication", classified: true },
+        ])(
+            "classifies startup authentication errors only with a trusted handshake: %j",
+            async ({ handshakeComplete, verified, level, classified }) => {
+                const error = Object.assign(new Error("All configured authentication methods failed"), { level });
+                vi.spyOn(ZSshUtils, "isHostVerified").mockReturnValue(verified);
+                setupMockSshClient({ connectEvent: "error", connectError: error, handshakeComplete });
+
+                const result = ZSshClient.create(new SshSession(fakeSession));
+                if (classified) {
+                    await expect(result).rejects.toBeInstanceOf(SshAuthenticationError);
+                    await expect(result).rejects.toMatchObject({ cause: error, message: error.message });
+                } else {
+                    await expect(result).rejects.toBe(error);
+                }
+            },
+        );
+
+        it("classifies only the verified connection when two clients share a session", async () => {
+            vi.mocked(ZSshUtils.buildSshConfig).mockRestore();
+            vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: "unknown" });
+            const clients: Client[] = [];
+            const key = Buffer.from("pinned-key");
+            const session = new SshSession({ hostname: "example.com", hostKey: key.toString("base64") });
+            vi.spyOn(Client.prototype, "connect").mockImplementation(function (config) {
+                clients.push(this);
+                if (clients.length === 1) {
+                    (config.hostVerifier as HostVerifier)(key, (accepted) => expect(accepted).toBe(true));
+                }
+                this.emit("handshake", {} as any);
+                return this;
+            });
+            const verified = ZSshClient.create(session);
+            const pending = ZSshClient.create(session);
+            const failure = Object.assign(new Error("Authentication failed"), { level: "client-authentication" });
+            for (const client of clients) client.emit("error", failure);
+
+            await expect(verified).rejects.toBeInstanceOf(SshAuthenticationError);
+            await expect(pending).rejects.toBe(failure);
+        });
+
         it("should handle error in SSH exec callback", async () => {
             const sshError = new Error("bad ssh");
             setupMockSshClient({ mockExecAsync: false });
@@ -157,7 +208,7 @@ describe("ZSshClient", () => {
                 keepAliveInterval: 5,
             });
             expect(buildSshConfigMock).toHaveBeenCalledTimes(1);
-            expect(buildSshConfigMock.mock.calls[0][buildSshConfigMock.mock.calls[0].length - 1]).toEqual({
+            expect(buildSshConfigMock.mock.calls[0][1]).toEqual({
                 keepaliveInterval: 5e3,
                 keepaliveCountMax: 3,
             });
@@ -168,7 +219,7 @@ describe("ZSshClient", () => {
             const buildSshConfigMock = vi.spyOn(ZSshUtils, "buildSshConfig");
             await ZSshClient.create(new SshSession(fakeSession));
             expect(buildSshConfigMock).toHaveBeenCalledTimes(1);
-            expect(buildSshConfigMock.mock.calls[0][buildSshConfigMock.mock.calls[0].length - 1]).toEqual({
+            expect(buildSshConfigMock.mock.calls[0][1]).toEqual({
                 keepaliveInterval: 30e3,
                 keepaliveCountMax: 3,
             });
@@ -181,7 +232,7 @@ describe("ZSshClient", () => {
                 keepAliveCountMax: 5,
             });
             expect(buildSshConfigMock).toHaveBeenCalledTimes(1);
-            expect(buildSshConfigMock.mock.calls[0][buildSshConfigMock.mock.calls[0].length - 1]).toEqual({
+            expect(buildSshConfigMock.mock.calls[0][1]).toEqual({
                 keepaliveInterval: 30e3,
                 keepaliveCountMax: 5,
             });
