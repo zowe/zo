@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- Added SSH server identity verification before sending credentials. [#1248](https://github.com/zowe/zo/pull/1248)
+- Added SSH server identity verification before the SDK sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
 
 ## `1.2.0`
 
