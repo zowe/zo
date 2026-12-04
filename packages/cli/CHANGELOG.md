@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- Added SSH server identity verification before sign-in. [#1248](https://github.com/zowe/zo/pull/1248)
+- Added SSH server identity verification before the CLI sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
 
 ## `1.2.0`
 
