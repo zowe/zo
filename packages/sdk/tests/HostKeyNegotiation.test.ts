@@ -20,13 +20,14 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Client } from "../src/ssh-rs";
 import * as sshRs from "../src/ssh-rs";
 import { Client as NativeClient } from "../src/ssh-rs/Client";
+import { SessionContext } from "../src/utils";
 import { ZSshClient } from "../src/ZSshClient";
 import { ZSshUtils } from "../src/ZSshUtils";
 
 describe.each([
     { transport: "ssh2", createClient: () => new Ssh2Client() },
     { transport: "russh", createClient: () => new NativeClient() },
-])("$transport host key negotiation", ({ createClient }) => {
+])("$transport host key negotiation", ({ createClient, transport }) => {
     const rsa = utils.generateKeyPairSync("rsa", { bits: 2048 });
     const ecdsa = utils.generateKeyPairSync("ecdsa", { bits: 256 });
     const rsaKey = Buffer.from(rsa.public.split(" ")[1], "base64");
@@ -171,6 +172,41 @@ describe.each([
             expect(emit).not.toHaveBeenCalledWith("error", expect.anything());
         } finally {
             vi.useRealTimers();
+            approval.resolve(false);
+        }
+    });
+
+    it.runIf(transport === "ssh2")("closes a disposed session while host key approval is pending", async () => {
+        const approval = new DeferredPromise<boolean>();
+        const checking = new DeferredPromise<void>();
+        const save = vi.fn();
+        const session = ZSshUtils.buildSession(
+            { host: "127.0.0.1", port, user: "testuser", password: "test-password" },
+            {
+                confirm: () => {
+                    checking.resolve();
+                    return approval.promise;
+                },
+                save,
+            },
+        );
+        using context = new SessionContext(session);
+        try {
+            const rejected = expect(context.getSsh()).rejects.toThrow("SSH connection was disposed");
+            await checking.promise;
+            expect(connections.size).toBe(1);
+            context[Symbol.dispose]();
+
+            await rejected;
+            await vi.waitFor(() => expect(connections.size).toBe(0));
+            approval.resolve(true);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(save).not.toHaveBeenCalled();
+            expect(session.ISshSession.hostKey).toBeUndefined();
+            expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            expect(authenticate).not.toHaveBeenCalled();
+        } finally {
             approval.resolve(false);
         }
     });
