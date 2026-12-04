@@ -4,6 +4,10 @@ All notable changes to the Client code for "@zowe/zowex-for-zowe-sdk" are docume
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added SSH server identity verification before sending credentials. [#1248](https://github.com/zowe/zo/pull/1248)
+
 ## `1.2.0`
 
 - Added an optional `dsn` field to the `exportCertificate`/`importCertificate` (RPC) endpoint, letting a certificate be exported to, or imported from, a sequential data set or PDS/E member. `importCertificate`'s `file` field is now optional since the `dsn` field can satisfy it instead. [#1126](https://github.com/zowe/zo/pull/1126)

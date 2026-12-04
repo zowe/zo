@@ -4,6 +4,10 @@ All notable changes to the Client code for "zowex-for-zowe-cli" are documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added SSH server identity verification before sign-in. [#1248](https://github.com/zowe/zo/pull/1248)
+
 ## `1.2.0`
 
 - Added an optional `--dsn` field to the `zo system cert export`/`import` command, letting a certificate be exported to, or imported from, a sequential data set or PDS/E member on the server instead of a USS file. [#1126](https://github.com/zowe/zo/pull/1126)
