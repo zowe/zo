@@ -28,7 +28,7 @@ describe.each([
     { transport: "russh", createClient: () => new NativeClient() },
 ])("$transport host key negotiation", ({ createClient }) => {
     const rsa = utils.generateKeyPairSync("rsa", { bits: 2048 });
-    const ed25519 = utils.generateKeyPairSync("ed25519");
+    const ecdsa = utils.generateKeyPairSync("ecdsa", { bits: 256 });
     const rsaKey = Buffer.from(rsa.public.split(" ")[1], "base64");
     const getAlgorithms = SshKnownHosts.getHostKeyAlgorithms.bind(SshKnownHosts);
     const verify = SshKnownHosts.verify.bind(SshKnownHosts);
@@ -45,8 +45,8 @@ describe.each([
         knownHosts = join(directory, "known_hosts");
         server = new Server(
             {
-                hostKeys: [ed25519.private, rsa.private],
-                algorithms: { serverHostKey: ["ssh-ed25519", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"] },
+                hostKeys: [ecdsa.private, rsa.private],
+                algorithms: { serverHostKey: ["ecdsa-sha2-nistp256", "rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"] },
             },
             (connection) => {
                 connections.add(connection);
@@ -82,8 +82,15 @@ describe.each([
     });
 
     afterAll(async () => {
-        await new Promise<void>((resolve) => server.close(() => resolve()));
-        rmSync(directory, { recursive: true, force: true });
+        try {
+            if (server) {
+                await new Promise<void>((resolve) => server.close(() => resolve()));
+            }
+        } finally {
+            if (directory) {
+                rmSync(directory, { recursive: true, force: true });
+            }
+        }
     });
 
     const connect = (session: SshSession) =>
