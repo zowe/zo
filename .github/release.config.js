@@ -41,16 +41,16 @@ module.exports = {
                 tarballDir: "dist",
             },
         ],
-        // [
-        //     "@octorelease/pypi",
-        //     {
-        //         distPath: "dist/python/wheels",
-        //     },
-        // ],
+        [
+            "@octorelease/pypi",
+            {
+                distPath: "dist/python/wheels",
+            },
+        ],
         [
             "@octorelease/github",
             {
-                assets: ["dist/*.pax.Z", "dist/*.tgz", "dist/python/wheels/*.whl"]
+                assets: ["dist/*.pax.Z", "dist/*.tgz", "dist/python/wheels/zo-*-abi3-*.whl"]
             },
         ],
         "@octorelease/git",

@@ -1180,91 +1180,90 @@ async function artifacts(connection: Client, packageAll: boolean) {
 }
 
 const pythonWheelDownloadSource = `import base64, hashlib, json, pathlib, sys
-files = list(pathlib.Path(sys.argv[1]).glob('*.whl'))
-if len(files) != 1:
-    raise RuntimeError('Expected exactly one built wheel')
-wheel = files[0]
-data = wheel.read_bytes()
-print(json.dumps({'name':wheel.name, 'sha256':hashlib.sha256(data).hexdigest(), 'data':base64.b64encode(data).decode()}))
+wheels = []
+for wheel in sorted(pathlib.Path(sys.argv[1]).glob('zo-*.whl')):
+    data = wheel.read_bytes()
+    wheels.append({'name':wheel.name, 'sha256':hashlib.sha256(data).hexdigest(), 'data':base64.b64encode(data).decode()})
+print(json.dumps(wheels))
 `;
 
 function quoteWheelShell(value: string): string {
     return `'${value.replaceAll("'", "'\"'\"'")}'`;
 }
 
-async function buildPythonWheel(connection: Client, config: IConfig): Promise<void> {
+function wheelPython(pythonRoot: string): string {
+    const pythonPath = `${pythonRoot.replace(/\/$/, "")}/bin/python`;
+    if (!pythonPath.startsWith("/") && !pythonPath.startsWith("~/")) {
+        throw new Error("The Python installation root must be an absolute USS path or start with ~/");
+    }
+    return pythonPath.startsWith("~/")
+        ? `"$HOME"${quoteWheelShell(pythonPath.slice(1))}`
+        : quoteWheelShell(pythonPath);
+}
+
+async function downloadPythonWheels(
+    run: (command: string) => Promise<string>,
+    python: string,
+    { remoteDir, count }: { remoteDir: string; count: number },
+) {
+    const output = await run(`${python} -c ${quoteWheelShell(pythonWheelDownloadSource)} ${quoteWheelShell(remoteDir)}`);
+    const wheels = JSON.parse(output.trimEnd().split("\n").at(-1)?.trim() ?? "") as Array<{
+        name: string;
+        sha256: string;
+        data: string;
+    }>;
+    if (wheels.length !== count) {
+        throw new Error(`Expected ${count} built Python wheel(s), found ${wheels.length}`);
+    }
+    const dist = path.resolve(__dirname, "../dist");
+    fs.mkdirSync(dist, { recursive: true });
+    for (const wheel of wheels) {
+        if (path.basename(wheel.name) !== wheel.name || !wheel.name.endsWith(".whl")) {
+            throw new Error("Invalid wheel filename");
+        }
+        const bytes = Buffer.from(wheel.data, "base64");
+        if (crypto.createHash("sha256").update(bytes).digest("hex") !== wheel.sha256) {
+            throw new Error("Wheel checksum mismatch");
+        }
+        const file = path.join(dist, wheel.name);
+        const temporary = `${file}.${crypto.randomUUID()}.tmp`;
+        try {
+            fs.writeFileSync(temporary, bytes);
+            fs.renameSync(temporary, file);
+        } finally {
+            fs.rmSync(temporary, { force: true });
+        }
+        fs.writeFileSync(`${file}.sha256`, `${wheel.sha256}  ${wheel.name}\n`);
+        console.log(`Downloaded dist/${wheel.name}\nSHA-256: ${wheel.sha256}`);
+    }
+}
+
+function wheelDeployDir(deployDir: string) {
+    return (deployDir || ".").replace(/^-/, "./-").replace(/\/+$/, "");
+}
+
+function retainedWheelStage(deployDir: string) {
+    return `${wheelDeployDir(deployDir)}/.python-wheel-test`;
+}
+
+async function buildPythonWheel(connection: Client, config: IConfig) {
+    const abiIndex = args.indexOf("--abi");
+    const abi = abiIndex >= 0 ? `--abi=${args[abiIndex + 1] ?? ""}` : args.find((arg) => arg.startsWith("--abi="));
     const root = path.resolve(__dirname, "..");
-    const pythonEnv = { ...config.pythonEnv };
-    for (const key of ["ZPY_PYTHON_ROOT", "ZPY_PYTHON_311", "ZPY_PYTHON_313", "ZPY_PYTHON_314"]) {
-        if (process.env[key]) pythonEnv[key] = process.env[key];
-    }
-    const run = (command: string, input?: string): Promise<string> => {
-        const profile = `/tmp/zbind-profile-${crypto.randomUUID()}`;
-        const initialize = `umask 077
-sed '/exec .*[/]bin[/]bash/d' "$HOME/.profile" > ${quoteWheelShell(profile)}
-. ${quoteWheelShell(profile)} > /dev/null 2>&1
-profile_status=$?
-rm -f ${quoteWheelShell(profile)}
-test "$profile_status" -eq 0 || exit "$profile_status"
-{
-${preBuildCmd || ":"}
-} >&2
-`;
-        return new Promise((resolve, reject) => {
-            connection.exec(initialize + command, (err, stream) => {
-                if (err) return reject(err);
-                let stdout = "";
-                let stderr = "";
-                stream.on("data", (data: Buffer) => {
-                    stdout += data.toString();
-                });
-                stream.stderr.on("data", (data: Buffer) => {
-                    stderr += data.toString();
-                });
-                stream.on("error", reject);
-                stream.on("close", (code: number) => {
-                    if (code === 0) resolve(stdout);
-                    else
-                        reject(
-                            new Error(
-                                `Python wheel command failed (${code}):\n${stdout}\n${stderr}`.replace(
-                                    /https?:\/\/[^\s/]+@/g,
-                                    "https://[redacted]@",
-                                ),
-                            ),
-                        );
-                });
-                stream.end(input ?? "");
-            });
-        });
-    };
-    // Resolve deployDir using the SSH login directory, as the other build commands do.
-    const remoteRoot = (await run(`cd ${quoteWheelShell(config.deployDir)} && pwd -P`)).trim();
-    const home = (await run('printf "%s" "$HOME"')).trim();
-    const expandHome = (value: string) => value.replace(/^~(?=\/|$)/, home);
-    const pythonRoot = expandHome(pythonEnv.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/").replace(/\/$/, "");
-    const runtimes = Object.fromEntries(
-        [11, 13, 14].map((minor) => [
-            minor,
-            expandHome(pythonEnv[`ZPY_PYTHON_3${minor}`] ?? `${pythonRoot}/v3r${minor}/pyz/bin/python`),
-        ]),
+    const run = (command: string) =>
+        runCommandInShell(connection, command, { stepName: "Python wheel command", streamOutput: false });
+    const python = wheelPython(
+        process.env.ZPY_PYTHON_ROOT || (config.pythonEnv?.ZPY_PYTHON_ROOT ?? "/usr/lpp/IBM/cyp/v3r11/pyz"),
     );
-    if (!remoteRoot.startsWith("/") || !Object.values(runtimes).every((value) => value.startsWith("/"))) {
-        throw new Error("Wheel deployment and Python paths must resolve to absolute USS paths");
-    }
-    const stage = `${remoteRoot}/.python-wheel-${crypto.randomUUID()}`;
-    const python = runtimes[11];
-    const pythonCommand = (source: string) => `${quoteWheelShell(python)} -c ${quoteWheelShell(source)}`;
     const tracked = childProcess
         .execFileSync("git", ["ls-files", "-z", "--", "native/c", "native/asmmac"], { cwd: root, encoding: "utf8" })
         .split("\0")
         .filter(Boolean);
     const bindings = "native/python/bindings";
+    // Python packaging tools read these files as UTF-8.
+    const utf8Files = new Set(["setup.py", "setup.cfg", "pyproject.toml"].map((file) => `${bindings}/${file}`));
     const buildFiles = [
         "Makefile",
-        "setup.py",
-        "setup.cfg",
-        "pyproject.toml",
         "requirements-build.txt",
         "package_metadata.py",
         "package_wheel.py",
@@ -1273,15 +1272,18 @@ ${preBuildCmd || ":"}
     const interfaces = fs.readdirSync(path.join(root, bindings)).filter((name) => /\.(cpp|hpp|i)$/.test(name));
     const files = [
         ...tracked,
+        ...utf8Files,
         ...[...buildFiles, ...interfaces].map((name) => `${bindings}/${name}`),
         "LICENSE",
         "package.json",
     ];
-    let staged = false;
+    console.log("Staging current sources for the Python wheel...");
+    const deployDir = wheelDeployDir(config.deployDir);
+    const stage = `${deployDir}/.python-wheel-${crypto.randomUUID()}`;
+    const stagedBindings = `${stage}/${bindings}`;
+    const wheelDir = `${stagedBindings}/dist`;
+    await run(`mkdir ${quoteWheelShell(stage)}`);
     try {
-        console.log("Staging current sources for the Python wheel...");
-        await run(`mkdir ${quoteWheelShell(stage)}`);
-        staged = true;
         const directories = [...new Set(files.map((file) => path.posix.dirname(`${stage}/${file}`)))];
         await run(`mkdir -p ${directories.map(quoteWheelShell).join(" ")}`);
         const sftp = await new Promise<SFTPWrapper>((resolve, reject) =>
@@ -1291,7 +1293,7 @@ ${preBuildCmd || ":"}
             for (const file of files) {
                 await promisify(pipeline)(
                     fs.createReadStream(path.join(root, file)),
-                    new AsciiToEbcdicTransform(),
+                    utf8Files.has(file) ? new PassThrough() : new AsciiToEbcdicTransform(),
                     sftp.createWriteStream(`${stage}/${file}`),
                 );
             }
@@ -1299,52 +1301,48 @@ ${preBuildCmd || ":"}
             sftp.end();
         }
         await run(`chtag -R -t -c IBM-1047 ${quoteWheelShell(stage)}`);
-        await run(
-            `cp -R ${quoteWheelShell(`${remoteRoot}/c/chdsect`)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`,
-        );
-        console.log("Building the wheel for the selected IBM Python runtimes...");
+        await run(`chtag -t -c UTF-8 ${[...utf8Files].map((file) => quoteWheelShell(`${stage}/${file}`)).join(" ")}`);
+        const headers = `${deployDir}/c/chdsect`;
+        await run(`cp -R ${quoteWheelShell(headers)} ${quoteWheelShell(`${stage}/native/c/chdsect`)}`);
+        console.log("Building the ABI3 wheel with the selected IBM Python installation...");
         const buildOutput = await run(
-            `${quoteWheelShell(python)} ${quoteWheelShell(`${stage}/${bindings}/package_wheel.py`)} --build-from-stdin`,
-            JSON.stringify({
-                runtimes,
-                allowMissingRuntimes: args.includes("--allow-missing-runtimes"),
-                indexUrl: process.env.PIP_INDEX_URL,
-            }),
+            `${python} ${quoteWheelShell(`${stagedBindings}/package_wheel.py`)} --prepare-build${abi ? ` ${quoteWheelShell(abi)}` : ""}`,
         );
         for (const line of buildOutput.split(/\r?\n/)) {
-            if (line.startsWith("Skipping unavailable Python ") || line.startsWith("Wheel runtimes: ")) {
+            if (line.startsWith("Wheel build runtime: ")) {
                 console.log(line);
             }
         }
-        const result = JSON.parse(
-            await run(
-                `${pythonCommand(pythonWheelDownloadSource)} ${quoteWheelShell(`${stage}/native/python/bindings/dist`)}`,
-            ),
-        ) as {
-            name: string;
-            sha256: string;
-            data: string;
-        };
-        if (path.basename(result.name) !== result.name || !result.name.endsWith(".whl"))
-            throw new Error("Invalid wheel filename");
-        const bytes = Buffer.from(result.data, "base64");
-        if (crypto.createHash("sha256").update(bytes).digest("hex") !== result.sha256)
-            throw new Error("Wheel checksum mismatch");
-        const dist = path.join(root, "dist");
-        fs.mkdirSync(dist, { recursive: true });
-        const file = path.join(dist, result.name);
-        const temporary = `${file}.${crypto.randomUUID()}.tmp`;
-        try {
-            fs.writeFileSync(temporary, bytes);
-            fs.renameSync(temporary, file);
-        } finally {
-            fs.rmSync(temporary, { force: true });
-        }
-        fs.writeFileSync(`${file}.sha256`, `${result.sha256}  ${result.name}\n`);
-        console.log(`Downloaded ${path.relative(root, file)}\nSHA-256: ${result.sha256}`);
+        await downloadPythonWheels(run, python, { remoteDir: wheelDir, count: abi ? 1 : 2 });
+        const testStage = retainedWheelStage(config.deployDir);
+        const retainedDist = quoteWheelShell(`${testStage}/dist`);
+        const previousDist = quoteWheelShell(`${stage}/previous-dist`);
+        await run(
+            [
+                `mkdir -p ${quoteWheelShell(testStage)} || exit 1`,
+                `if [ -d ${retainedDist} ]; then mv ${retainedDist} ${previousDist} || exit 1; fi`,
+                `mv ${quoteWheelShell(wheelDir)} ${retainedDist} || {`,
+                `    if [ -d ${previousDist} ]; then mv ${previousDist} ${retainedDist}; fi`,
+                "    exit 1",
+                "}",
+            ].join("\n"),
+        );
     } finally {
-        if (staged) await run(`rm -rf ${quoteWheelShell(stage)}`);
+        await run(`rm -rf ${quoteWheelShell(stage)}`);
     }
+}
+
+async function testPythonWheel(connection: Client, config: IConfig) {
+    const pythonRoot = process.env.ZPY_TEST_PYTHON_ROOT || config.pythonEnv?.ZPY_TEST_PYTHON_ROOT;
+    const python = pythonRoot ? wheelPython(pythonRoot) : "python";
+    const stage = retainedWheelStage(config.deployDir);
+    const runner = quoteWheelShell(`${deployDirs.pythonTestDir}/run_wheel_tests.py`);
+    const test = `TMPDIR=${quoteWheelShell(stage)} PYTHONIOENCODING=utf-8 ${python} ${runner} ${quoteWheelShell(`${stage}/dist`)}`;
+    await runCommandInShell(
+        connection,
+        `printf 'Wheel test runtime: ' && ${python} --version && ${test}`,
+        { stepName: "Testing the installed Python wheels", streamOutput: true },
+    );
 }
 
 /**
@@ -1573,28 +1571,29 @@ async function installSwigRelease(connection: Client) {
 }
 
 interface RunCommandOpts {
-    streamOutput?: boolean;
     stepName?: string;
+    streamOutput?: boolean;
     suppressError?: boolean | string[];
     ttyOptions?: PseudoTtyOptions;
 }
 
 async function runCommandInShell(connection: Client, command: string, opts?: RunCommandOpts) {
-    if (preBuildCmd) {
-        command = `${preBuildCmd}\n${command}`;
-    }
+    const redact = (text: string) => text.replace(/https?:\/\/[^\s/]+@/g, "https://[redacted]@");
     // For multi-line commands, show only the first line in the spinner
     const firstLine = command.trim().split("\n")[0];
     const spinnerText = opts?.stepName ?? (command.includes("\n") ? `$ ${firstLine}...` : `$ ${command.trim()}`);
     const spinner = opts?.streamOutput ? null : startSpinner(spinnerText);
+    const script = preBuildCmd ? `${preBuildCmd}\n${command}` : command;
+    const streamStderr = opts?.streamOutput ?? DEBUG_MODE();
     return new Promise<string>((resolve, reject) => {
         let data = "";
         let error = "";
         let hasError = false;
         const cb: ClientCallback = (err, stream) => {
             if (err) {
-                if (spinner) stopSpinner(spinner, `Error: ${err.message}`);
-                reject(err);
+                const message = redact(err.message);
+                if (spinner) stopSpinner(spinner, `Error: ${message}`);
+                reject(new Error(message));
                 return;
             }
             stream.on("close", () => {
@@ -1604,8 +1603,8 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                 if (!hasError) {
                     // Print any stderr output (warnings) that wasn't already streamed live
                     const trimmedError = error.trim();
-                    if (trimmedError.length > 0 && !opts?.streamOutput && !DEBUG_MODE()) {
-                        process.stderr.write(`${trimmedError}\n`);
+                    if (trimmedError.length > 0 && !streamStderr) {
+                        process.stderr.write(`${redact(trimmedError)}\n`);
                     }
                     resolve(data);
                 }
@@ -1620,14 +1619,19 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
             stream.stderr.on("data", (err: Buffer) => {
                 const errOutput = err.toString();
                 error += errOutput;
-                if (opts?.streamOutput || DEBUG_MODE()) {
+                if (streamStderr) {
                     process.stderr.write(errOutput);
                 }
+            });
+            stream.on("error", (err: Error) => {
+                hasError = true;
+                if (spinner) stopSpinner(spinner);
+                reject(new Error(redact(err.message)));
             });
             stream.on("exit", (exitCode: number) => {
                 if (exitCode !== 0) {
                     hasError = true;
-                    const fullError = `${error || data}`.trim();
+                    const fullError = redact((error || data).trim());
                     const suppressedCodes = Array.isArray(opts?.suppressError) ? opts.suppressError : [];
                     if (suppressedCodes.some((code) => new RegExp(`\\b${code}\\b`).test(fullError))) {
                         if (spinner) stopSpinner(spinner);
@@ -1640,11 +1644,11 @@ async function runCommandInShell(connection: Client, command: string, opts?: Run
                     if (opts?.suppressError === true) {
                         resolve(data);
                     } else {
-                        reject(new Error(fullError));
+                        reject(new Error(fullError || `${opts?.stepName ?? "Command"} failed (${exitCode})`));
                     }
                 }
             });
-            stream.end(`${command}\nexit $?\n`);
+            stream.end(`${script}\nexit $?\n`);
         };
         connection.shell(opts?.ttyOptions ?? false, cb);
     });
@@ -2138,7 +2142,9 @@ function postPrecompiledBindings(prNumber: string) {
 
     const distDir = path.dirname(TARBALL);
     const wheels = fs.existsSync(distDir)
-        ? fs.readdirSync(distDir).filter((name) => name.startsWith("zo-") && name.endsWith(".whl"))
+        ? fs.readdirSync(distDir).filter(
+              (name) => name.startsWith("zo-") && name.endsWith(".whl") && !name.endsWith("-py3-none-any.whl"),
+          )
         : [];
     if (wheels.length > 1) {
         throw new Error(
@@ -2302,6 +2308,14 @@ async function main() {
                 break;
             case "python:wheel":
                 await buildPythonWheel(sshClient, config);
+                break;
+            case "python:wheel:clean":
+                await runCommandInShell(sshClient, `rm -rf ${quoteWheelShell(retainedWheelStage(config.deployDir))}`, {
+                    stepName: "Removing retained Python wheels and test files",
+                });
+                break;
+            case "python:wheel:test":
+                await testPythonWheel(sshClient, config);
                 break;
             case "python:pack":
                 await packPrecompiled(sshClient);

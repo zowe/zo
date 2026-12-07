@@ -49,54 +49,28 @@ permissions:
   contents: read
   pull-requests: write
 
+concurrency:
+  group: zos-build
+
+env:
+  ZOS_DEPLOY_DIR: /ZOWE/tmp/zowex
+  ZOWE_NATIVE_DEBUG: ${{ inputs.debug && '1' || '0' }}
+
 jobs:
   build-server:
     runs-on: ubuntu-latest
-    concurrency:
-      group: "zos-build"
-    timeout-minutes: 60
-    env:
-      # Build and tests share native objects, so they must use the same build type.
-      ZOWE_NATIVE_DEBUG: ${{ inputs.debug && '1' || '0' }}
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Select Python build
-        id: python
-        # if: ${{ !inputs.debug }}
-        if: ${{ !inputs.debug && inputs.version == '' }} # Temporarily disable Python wheels for release builds
-        env:
-          FORCE_PYTHON: ${{ inputs.build-python || inputs.version != '' }}
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          build_python=false
-          if [[ "$FORCE_PYTHON" == "true" ]]; then
-            build_python=true
-          elif [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "push" ]]; then
-            if [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
-              # A new branch has no previous tree to compare.
-              build_python=true
-            else
-              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
-                git fetch --no-tags --depth=1 origin "$BASE_SHA"
-              fi
-              # PR checkout uses the merge commit; compare it with the PR base.
-              python_changes=$(git diff --name-only "$BASE_SHA" HEAD -- native/python/)
-              if [[ -n "$python_changes" ]]; then
-                build_python=true
-              fi
-            fi
-          fi
-          echo "build=$build_python" >> "$GITHUB_OUTPUT"
-          echo "Build Python bindings: $build_python"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
 
       - name: Set up Credentials
-        run: |
+        run: &setup-zos-config |
+          deploy_dir="${ZOS_DEPLOY_DIR}${ZOS_DEPLOY_SUFFIX:-}"
           cat << EOF > config.yaml
           activeProfile: default
 
@@ -107,28 +81,21 @@ jobs:
                 port: 65522
                 user: "${{ secrets.SSH_MARIST_ZNP_ID }}"
                 password: "${{ secrets.SSH_MARIST_ZNP_PASS }}"
-              deployDir: "/ZOWE/tmp/zowex"
+              deployDir: "$deploy_dir"
               hostFingerprint: "${{ secrets.SSH_MARIST_HOST_KEY }}"
               # Open XL C/C++ 2.1 is the newest compiler IBM supports on z/OS 2.5, our minimum
               # supported release. Open XL 2.2 requires z/OS 3.1+, and its newer libc++ raises the
               # Language Environment runtime level every consumer of this artifact must carry.
               # See native/c/compat/README.md and https://github.com/zowe/zo/issues/871.
               #
-              # \$PATH is escaped so it reaches config.yaml literally and is expanded by the z/OS
-              # shell, not by this runner's heredoc.
+              # \$PATH and \$TMPDIR are escaped so the z/OS shell expands them.
               # Use the downloaded SWIG when the host does not provide one.
               # Leave SWIG_LIB unset unless the downloaded library exists.
-              preBuildCmd: "export PATH=/usr/lpp/IBM/cnw/v2r1/openxl/bin:/ZOWE/tmp/zowex/python/swig:\$PATH\nif [ -d /ZOWE/tmp/zowex/python/swig/Lib ]; then export SWIG_LIB=/ZOWE/tmp/zowex/python/swig/Lib; fi"
-          EOF
-
-      - name: Set up Python test fixtures
-        if: ${{ steps.python.outputs.build == 'true' }}
-        run: |
-          cat << EOF > native/python/bindings/test/fixtures/env.yml
-          OWNER: ${{ secrets.SSH_MARIST_ZNP_ID }}
-          DSN_PREFIX: ${{ secrets.SSH_MARIST_ZNP_ID }}.PY#BI
-          USS_BASE_DIR: /ZOWE/tmp/test_uss_functions_for_python_bindings
-          KEYRING_PREFIX: ZKRUT
+              preBuildCmd: |
+                export PATH=/usr/lpp/IBM/cnw/v2r1/openxl/bin:$deploy_dir/python/swig:\$PATH
+                export TMPDIR=/ZOWE/tmp
+                export PIP_CACHE_DIR=\$TMPDIR/.pip-cache
+                if [ -d $deploy_dir/python/swig/Lib ]; then export SWIG_LIB=$deploy_dir/python/swig/Lib; fi
           EOF
 
       - name: Install Dependencies
@@ -214,7 +181,96 @@ jobs:
           path: native/c/test/test-results.xml
           reporter: java-junit
 
-      # Selected Python builds reuse the native build and deployment in this job.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: zos-test-results
+          path: native/c/test/test-results.xml
+          if-no-files-found: ignore
+
+      - name: Clean up on z/OS
+        if: always()
+        run: npm run z:delete
+
+  build-python:
+    if: ${{ !inputs.debug }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ZOS_DEPLOY_SUFFIX: -py
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Select Python build
+        id: python
+        env:
+          FORCE_PYTHON: ${{ inputs.build-python || inputs.version != '' }}
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          build_python=false
+          if [[ "$FORCE_PYTHON" == "true" ]]; then
+            build_python=true
+          elif [[ "$GITHUB_EVENT_NAME" == "pull_request" || "$GITHUB_EVENT_NAME" == "push" ]]; then
+            if [[ "$BASE_SHA" == "0000000000000000000000000000000000000000" ]]; then
+              # A new branch has no previous tree to compare.
+              build_python=true
+            else
+              if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+                git fetch --no-tags --depth=1 origin "$BASE_SHA"
+              fi
+              # PR checkout uses the merge commit; compare it with the PR base.
+              python_changes=$(git diff --name-only "$BASE_SHA" HEAD -- native/python/)
+              if [[ -n "$python_changes" ]]; then
+                build_python=true
+              fi
+            fi
+          fi
+          echo "build=$build_python" >> "$GITHUB_OUTPUT"
+          echo "Build Python bindings: $build_python"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ steps.python.outputs.build == 'true' }}
+        with:
+          node-version: lts/*
+
+      - name: Set up Credentials
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: *setup-zos-config
+
+      - name: Set up Python test fixtures
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: |
+          cat << EOF > native/python/bindings/test/fixtures/env.yml
+          OWNER: ${{ secrets.SSH_MARIST_ZNP_ID }}
+          DSN_PREFIX: ${{ secrets.SSH_MARIST_ZNP_ID }}.PY#BI
+          USS_BASE_DIR: /ZOWE/tmp/test_uss_functions_for_python_bindings
+          KEYRING_PREFIX: ZKRUT
+          EOF
+
+      - name: Install Dependencies
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: npm ci --workspaces=false
+
+      - name: Set Build Version
+        if: ${{ steps.python.outputs.build == 'true' && inputs.version }}
+        run: npm pkg set version="$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+
+      - name: Test Python Wheel Helpers
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: |
+          wheel_unit_venv="$RUNNER_TEMP/zo-wheel-unit"
+          python3 -m venv "$wheel_unit_venv"
+          "$wheel_unit_venv/bin/python" -m pip install -r native/python/bindings/requirements-build.txt
+          "$wheel_unit_venv/bin/python" -m unittest discover -s native/python/bindings/test -p test_package_wheel.py
+          "$wheel_unit_venv/bin/python" -m unittest discover -s native/python/bindings/test -p test_zbind_loader.py
+
+      - name: Upload sources to z/OS
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: npm run z:upload
+
       - name: Check for SWIG on z/OS
         id: swig
         if: ${{ steps.python.outputs.build == 'true' }}
@@ -238,40 +294,32 @@ jobs:
         if: ${{ steps.python.outputs.build == 'true' }}
         run: npm run z:python:test
 
-      # Fork pull requests cannot write checks. Report test failures before packaging the wheel.
       - name: Python Test Report
         uses: dorny/test-reporter@d1b5dff021aa968b288b02285a8bf47471c5928a # v3.2.0
-        if: ${{ !cancelled() && steps.python.outputs.build == 'true' && steps.python-tests.outcome != 'skipped' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ !cancelled() && steps.python.outputs.build == 'true' && steps.python-tests.outcome != 'skipped' }}
         with:
           name: Python binding test results
           path: "native/python/bindings/test/pybi_results.xml"
           reporter: java-junit
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.python.outputs.build == 'true' }}
         with:
-          name: zos-test-results
-          path: |
-            native/c/test/test-results.xml
-            native/python/bindings/test/pybi_results.xml
+          name: zos-python-test-results
+          path: native/python/bindings/test/pybi_results.xml
           if-no-files-found: ignore
 
-      - name: Build Python Wheel
+      - name: Build Python Wheels
         if: ${{ steps.python.outputs.build == 'true' }}
-        run: |
-          if [[ -n "$RELEASE_VERSION" ]]; then
-            npm run z:python:wheel
-          else
-            npm run z:python:wheel -- --allow-missing-runtimes
-          fi
+        run: npm run z:python:wheel
         env:
-          RELEASE_VERSION: ${{ inputs.version }}
-          ZPY_PYTHON_ROOT: ${{ vars.ZPY_PYTHON_ROOT || '/usr/lpp/IBM/cyp/' }}
-          ZPY_PYTHON_311: ${{ vars.ZPY_PYTHON_311 }}
-          ZPY_PYTHON_313: ${{ vars.ZPY_PYTHON_313 }}
-          ZPY_PYTHON_314: ${{ vars.ZPY_PYTHON_314 }}
+          ZPY_PYTHON_ROOT: ${{ vars.ZPY_PYTHON_ROOT }}
 
-      - name: Archive Python Wheel
+      - name: Smoke Test Python Wheels
+        if: ${{ steps.python.outputs.build == 'true' }}
+        run: npm run z:python:wheel:test
+
+      - name: Archive Python Wheels
         if: ${{ steps.python.outputs.build == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -282,5 +330,5 @@ jobs:
           if-no-files-found: error
 
       - name: Clean up on z/OS
-        if: always()
+        if: ${{ always() && steps.python.outputs.build == 'true' }}
         run: npm run z:delete
