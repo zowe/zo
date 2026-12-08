@@ -7,6 +7,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## `1.2.1`
 
 - Added SSH server identity verification before the CLI sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
+- Updated dependencies. [#1254](https://github.com/zowe/zo/pull/1254)
 
 ## `1.2.0`
 

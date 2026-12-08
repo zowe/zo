@@ -28,7 +28,7 @@ def test_wheel(wheel, args):
     run_logged([executable, "-m", "venv", str(work / "venv")], work, env)
     python = str(work / "venv/bin/python")
     run_logged([python, "-m", "pip", "install", "--quiet", "--no-index", str(wheel)], work, env)
-    run_logged([python, "-m", "pip", "install", "--quiet", "pytest==8.4.1", "pyyaml==6.0.2"], work, env)
+    run_logged([python, "-m", "pip", "install", "--quiet", "pytest==9.0.3", "pyyaml==6.0.2"], work, env)
     tests = work / "tests"
     tests.mkdir()
     sources = Path(__file__).resolve().parent
