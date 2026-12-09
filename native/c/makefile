@@ -68,7 +68,8 @@ MTL_FLAGS+=$(LOG_FLAGS)
 MTL_FLAGS64+=$(LOG_FLAGS)
 .END
 
-COMMAND_OBJS = $(OUT_DIR)/commands/certificates.o \
+COMMAND_OBJS = $(OUT_DIR)/commands/backup.o \
+	$(OUT_DIR)/commands/certificates.o \
 	$(OUT_DIR)/commands/core.o \
 	$(OUT_DIR)/commands/ds.o \
 	$(OUT_DIR)/commands/job.o \

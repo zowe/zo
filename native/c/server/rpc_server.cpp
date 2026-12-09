@@ -9,6 +9,7 @@
  *
  */
 
+#include <algorithm>
 #include "rpc_server.hpp"
 #include "rpcio.hpp"
 #include "dispatcher.hpp"
@@ -255,7 +256,18 @@ plugin::ArgumentMap RpcServer::convert_json_params_to_argument_map(const zjson::
     {
       args[kebab_key] = plugin::Argument(value.as_string());
     }
-    // For other types (null, array, object), convert to string representation
+    // An array of strings maps to a multi-value argument, the same as on the command line
+    else if (value.is_array() && std::all_of(value.as_array().begin(), value.as_array().end(), [](const zjson::Value &item)
+    { return item.is_string(); }))
+    {
+      std::vector<string> items;
+      for (const auto &item : value.as_array())
+      {
+        items.push_back(item.as_string());
+      }
+      args[kebab_key] = plugin::Argument(items);
+    }
+    // For other types (null, other arrays, object), convert to string representation
     else
     {
       auto str_result = zjson::to_string(value);

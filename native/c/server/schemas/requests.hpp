@@ -37,6 +37,24 @@ ZJSON_SCHEMA(DatasetAttributes,
     FIELD_OPTIONAL(vol, STRING)
 );
 
+struct CreateBackupRequest {};
+ZJSON_SCHEMA(CreateBackupRequest,
+    FIELD_OPTIONAL(volume, STRING),
+    FIELD_OPTIONAL(jobCard, STRING),
+    FIELD_REQUIRED_ARRAY(resources, STRING),
+    FIELD_REQUIRED(file, STRING),
+    FIELD_OPTIONAL(primarySpace, NUMBER),
+    FIELD_OPTIONAL(secondarySpace, NUMBER)
+);
+
+struct RestoreBackupRequest {};
+ZJSON_SCHEMA(RestoreBackupRequest,
+    FIELD_OPTIONAL(volume, STRING),
+    FIELD_OPTIONAL(jobCard, STRING),
+    FIELD_REQUIRED(file, STRING),
+    FIELD_OPTIONAL(replace, BOOL)
+);
+
 struct CreateKeyringRequest {};
 ZJSON_SCHEMA(CreateKeyringRequest,
     FIELD_REQUIRED(owner, STRING),

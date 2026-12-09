@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include "schemas/requests.hpp"
 #include "schemas/responses.hpp"
+#include "../commands/backup.hpp"
 #include "../commands/certificates.hpp"
 #include "../commands/core.hpp"
 #include "../commands/ds.hpp"
@@ -330,6 +331,16 @@ void register_system_commands(CommandDispatcher &dispatcher)
                                   .validate<ListLinklistRequest, ListLinklistResponse>());
 }
 
+void register_backup_commands(CommandDispatcher &dispatcher)
+{
+  dispatcher.register_command("createBackup",
+                              CommandBuilder(backup::handle_backup_create)
+                                  .validate<CreateBackupRequest, CreateBackupResponse>());
+  dispatcher.register_command("restoreBackup",
+                              CommandBuilder(backup::handle_backup_restore)
+                                  .validate<RestoreBackupRequest, RestoreBackupResponse>());
+}
+
 void register_certificates_commands(CommandDispatcher &dispatcher)
 {
   dispatcher.register_command("createKeyring",
@@ -379,6 +390,7 @@ void register_certificates_commands(CommandDispatcher &dispatcher)
 void register_all_commands(CommandDispatcher &dispatcher)
 {
   register_core_commands(dispatcher);
+  register_backup_commands(dispatcher);
   register_certificates_commands(dispatcher);
   register_console_commands(dispatcher);
   register_ds_commands(dispatcher);

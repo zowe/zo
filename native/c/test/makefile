@@ -143,6 +143,7 @@ build-out/zo.job.submit.test.o \
 build-out/zo.job.manage.test.o \
 build-out/zo.test.o \
 build-out/zo.tso.test.o \
+build-out/zo.backup.test.o \
 build-out/zo.plugin.test.o \
 build-out/zoa.console.test.o \
 build-out/zutils.o \
@@ -264,6 +265,9 @@ build-out/zo.job.submit.test.o: zo.job.submit.test.cpp
 	$(CXX) $(CXXFLAGS) $(CPP_LIST_FLAG) -c $^ -o $@
 
 build-out/zo.job.manage.test.o: zo.job.manage.test.cpp
+	$(CXX) $(CXXFLAGS) $(CPP_LIST_FLAG) -c $^ -o $@
+
+build-out/zo.backup.test.o: zo.backup.test.cpp
 	$(CXX) $(CXXFLAGS) $(CPP_LIST_FLAG) -c $^ -o $@
 
 build-out/zo.tso.test.o: zo.tso.test.cpp

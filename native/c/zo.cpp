@@ -15,6 +15,7 @@
 #include <dirent.h>
 #include <iostream>
 #include <string>
+#include "commands/backup.hpp"
 #include "commands/core.hpp"
 #include "commands/ds.hpp"
 #include "commands/job.hpp"
@@ -78,6 +79,7 @@ int main(int argc, char *argv[])
       pm.load_plugins(plugins_dir);
     }
 
+    backup::register_commands(root_cmd);
     ds::register_commands(root_cmd);
     job::register_commands(root_cmd);
     server::register_commands(root_cmd);

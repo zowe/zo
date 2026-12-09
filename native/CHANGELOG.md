@@ -4,6 +4,11 @@ All notable changes to the native code for "zo" are documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- `c`: Added the `zo backup create` and `zo backup restore` commands and the `createBackup` and `restoreBackup` RPC methods. They back up data sets (VSAM included) and USS files or directories into a pax archive and restore them. Data sets use a DFSMSdss batch job; the `--volume` and `--job-card` options set site-specific values. [#1256](https://github.com/zowe/zo/pull/1256)
+- `c`: The `zo server` now passes a JSON array of strings in the request parameters to the command as a multi-value argument. [#1256](https://github.com/zowe/zo/pull/1256)
+
 ## `1.2.1`
 
 - `c`: Implemented a shared-allocation fallback for member deletes to avoid `errno=91` (Failed to allocate data set/dataset open in another process). This would happen if the member was in a STEPLIB data set of a running STC. [#1220](https://github.com/zowe/zo/pull/1220)

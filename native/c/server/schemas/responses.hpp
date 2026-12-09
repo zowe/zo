@@ -110,6 +110,19 @@ ZJSON_SCHEMA(UssItem,
     FIELD_OPTIONAL(mode, STRING)
 );
 
+struct CreateBackupResponse {};
+ZJSON_SCHEMA(CreateBackupResponse,
+    FIELD_REQUIRED(success, BOOL),
+    FIELD_REQUIRED(file, STRING),
+    FIELD_REQUIRED(resourceCount, NUMBER)
+);
+
+struct RestoreBackupResponse {};
+ZJSON_SCHEMA(RestoreBackupResponse,
+    FIELD_REQUIRED(success, BOOL),
+    FIELD_REQUIRED(resourceCount, NUMBER)
+);
+
 struct CertCommandResponse {};
 ZJSON_SCHEMA(CertCommandResponse,
     FIELD_REQUIRED(success, BOOL),

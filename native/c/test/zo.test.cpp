@@ -26,6 +26,7 @@
 #include "zo.system.test.hpp"
 #include "zoa.console.test.hpp"
 #include "zo.tso.test.hpp"
+#include "zo.backup.test.hpp"
 #include "zo.plugin.test.hpp"
 
 using namespace ztst;
@@ -326,6 +327,7 @@ void zo_tests()
     zo_job_tests();
     zo_system_tests();
     zo_tso_tests();
+    zo_backup_tests();
     zo_plugin_tests();
   });
 
