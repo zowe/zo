@@ -59,4 +59,5 @@ export const CreateDefinition: ICommandDefinition = {
             type: "number",
         },
     ],
+    profile: { optional: ["ssh"] },
 };

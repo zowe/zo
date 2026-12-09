@@ -42,4 +42,5 @@ export const RestoreDefinition: ICommandDefinition = {
             type: "boolean",
         },
     ],
+    profile: { optional: ["ssh"] },
 };
