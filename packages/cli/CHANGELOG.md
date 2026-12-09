@@ -4,6 +4,10 @@ All notable changes to the Client code for "zowex-for-zowe-cli" are documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added the `zowe zo backup create` and `zowe zo backup restore` commands to back up data sets (VSAM included) and USS files or directories to a local archive, and to restore them. [#1256](https://github.com/zowe/zo/pull/1256)
+
 ## `1.2.1`
 
 - Added SSH server identity verification before the CLI sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
