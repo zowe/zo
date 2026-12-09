@@ -11,6 +11,7 @@
 
 import type { IRpcClient } from "./doc/client";
 import type {
+    backup,
     CommandRequest,
     CommandResponse,
     certificates,
@@ -40,6 +41,11 @@ export abstract class RpcClientApi implements IRpcClient {
         request: ReqT,
         progressCallback?: (percent: number) => void,
     ): Promise<RespT>;
+
+    public backup = {
+        create: this.rpc<backup.CreateBackupRequest, backup.CreateBackupResponse>("createBackup"),
+        restore: this.rpc<backup.RestoreBackupRequest, backup.RestoreBackupResponse>("restoreBackup"),
+    };
 
     public certificates = {
         createKeyring: this.rpc<certificates.CreateKeyringRequest, certificates.CreateKeyringResponse>("createKeyring"),

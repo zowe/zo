@@ -4,6 +4,10 @@ All notable changes to the Client code for "@zowe/zowex-for-zowe-sdk" are docume
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added the `backup.create` and `backup.restore` RPC methods, and the `BackupUtils.backupToFile` and `BackupUtils.restoreFromFile` methods that transfer the archive to and from a local file. They back up and restore data sets (VSAM included) and USS files or directories. [#1256](https://github.com/zowe/zo/pull/1256)
+
 ## `1.2.1`
 
 - Added SSH server identity verification before the SDK sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)

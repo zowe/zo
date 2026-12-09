@@ -9,6 +9,7 @@
  *
  */
 
+export * as backup from "./backup";
 export * as certificates from "./certificates";
 export * from "./common";
 export * as console from "./console";

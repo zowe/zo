@@ -23,6 +23,21 @@ describe("RpcClientApi", () => {
         client = new TestRpcClient();
     });
 
+    it("should route backup commands correctly", async () => {
+        await client.backup.create({ resources: ["MY.VSAM"], file: "/u/me/backup.pax" });
+        expect(client.request).toHaveBeenCalledWith({
+            command: "createBackup",
+            resources: ["MY.VSAM"],
+            file: "/u/me/backup.pax",
+        });
+        await client.backup.restore({ file: "/u/me/backup.pax", replace: true });
+        expect(client.request).toHaveBeenCalledWith({
+            command: "restoreBackup",
+            file: "/u/me/backup.pax",
+            replace: true,
+        });
+    });
+
     it("should route console commands correctly", async () => {
         await client.console.issueCmd({ cmd: "D A,L" });
         expect(client.request).toHaveBeenCalledWith({
