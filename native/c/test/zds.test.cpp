@@ -2330,6 +2330,67 @@ void zds_tests()
         Expect(std::string(zds3.diag.e_msg)).ToContain("Etag mismatch");
       });
 
+      it("should accept a valid etag on binary write", [&]() -> void
+      {
+        std::string dsn = get_random_ds(3);
+        created_dsns.push_back(dsn);
+        ZDS zds = {0};
+        create_seq(&zds, dsn);
+
+        const std::string data = "binary \n etag \x01\x02 data  ";
+        ZDS write_zds{};
+        write_zds.encoding_opts.data_type = eDataTypeBinary;
+        ZDSWriteOpts write_opts{.zds = &write_zds, .dsname = dsn};
+        int rc = zds_write(write_opts, data);
+        ExpectWithContext(rc, write_zds.diag.e_msg).ToBe(0);
+
+        // Etag as returned by a binary read
+        ZDS read_zds{};
+        read_zds.encoding_opts.data_type = eDataTypeBinary;
+        ZDSReadOpts read_opts{.zds = &read_zds, .dsname = dsn};
+        std::string content;
+        rc = zds_read(read_opts, content);
+        ExpectWithContext(rc, read_zds.diag.e_msg).ToBe(0);
+        const std::string binary_etag = zut_etag_digest(content);
+        Expect(std::string(write_zds.etag)).ToBe(binary_etag);
+
+        ZDS rewrite_zds{};
+        rewrite_zds.encoding_opts.data_type = eDataTypeBinary;
+        strcpy(rewrite_zds.etag, binary_etag.c_str());
+        ZDSWriteOpts rewrite_opts{.zds = &rewrite_zds, .dsname = dsn};
+        rc = zds_write(rewrite_opts, data);
+        ExpectWithContext(rc, rewrite_zds.diag.e_msg).ToBe(0);
+      });
+
+      it("should detect a stale etag on binary write", [&]() -> void
+      {
+        std::string dsn = get_random_ds(3);
+        created_dsns.push_back(dsn);
+        ZDS zds = {0};
+        create_seq(&zds, dsn);
+
+        ZDS write_zds{};
+        write_zds.encoding_opts.data_type = eDataTypeBinary;
+        ZDSWriteOpts write_opts{.zds = &write_zds, .dsname = dsn};
+        int rc = zds_write(write_opts, "original binary content");
+        ExpectWithContext(rc, write_zds.diag.e_msg).ToBe(0);
+        const std::string stale_etag(write_zds.etag);
+
+        ZDS change_zds{};
+        change_zds.encoding_opts.data_type = eDataTypeBinary;
+        ZDSWriteOpts change_opts{.zds = &change_zds, .dsname = dsn};
+        rc = zds_write(change_opts, "modified binary content");
+        ExpectWithContext(rc, change_zds.diag.e_msg).ToBe(0);
+
+        ZDS stale_zds{};
+        stale_zds.encoding_opts.data_type = eDataTypeBinary;
+        strcpy(stale_zds.etag, stale_etag.c_str());
+        ZDSWriteOpts stale_opts{.zds = &stale_zds, .dsname = dsn};
+        rc = zds_write(stale_opts, "conflicting binary write");
+        Expect(rc).Not().ToBe(0);
+        Expect(std::string(stale_zds.diag.e_msg)).ToContain("Etag mismatch");
+      });
+
       it("should detect a same-length change that leaves Adler-32 unchanged", [&]() -> void
       {
         std::string dsn = get_random_ds(3);

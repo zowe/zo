@@ -1801,7 +1801,8 @@ static bool zds_write_recfm_unsupported(const std::string &recfm, const bool inc
 int zds_validate_etag(ZDS *zds, const std::string &dsn, bool has_encoding)
 {
   ZDS read_zds{};
-  if (has_encoding)
+  // Binary writes have no codepage, but the read must still be binary to match the etag
+  if (has_encoding || zds->encoding_opts.data_type == eDataTypeBinary)
   {
     memcpy(&read_zds.encoding_opts, &zds->encoding_opts, sizeof(ZEncode));
   }
