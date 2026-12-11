@@ -2339,14 +2339,14 @@ void zds_tests()
 
         const std::string data = "binary \n etag \x01\x02 data  ";
         ZDS write_zds{};
-        write_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &write_zds.encoding_opts);
         ZDSWriteOpts write_opts{.zds = &write_zds, .dsname = dsn};
         int rc = zds_write(write_opts, data);
         ExpectWithContext(rc, write_zds.diag.e_msg).ToBe(0);
 
         // Etag as returned by a binary read
         ZDS read_zds{};
-        read_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &read_zds.encoding_opts);
         ZDSReadOpts read_opts{.zds = &read_zds, .dsname = dsn};
         std::string content;
         rc = zds_read(read_opts, content);
@@ -2355,7 +2355,7 @@ void zds_tests()
         Expect(std::string(write_zds.etag)).ToBe(binary_etag);
 
         ZDS rewrite_zds{};
-        rewrite_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &rewrite_zds.encoding_opts);
         strcpy(rewrite_zds.etag, binary_etag.c_str());
         ZDSWriteOpts rewrite_opts{.zds = &rewrite_zds, .dsname = dsn};
         rc = zds_write(rewrite_opts, data);
@@ -2370,25 +2370,84 @@ void zds_tests()
         create_seq(&zds, dsn);
 
         ZDS write_zds{};
-        write_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &write_zds.encoding_opts);
         ZDSWriteOpts write_opts{.zds = &write_zds, .dsname = dsn};
         int rc = zds_write(write_opts, "original binary content");
         ExpectWithContext(rc, write_zds.diag.e_msg).ToBe(0);
         const std::string stale_etag(write_zds.etag);
 
         ZDS change_zds{};
-        change_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &change_zds.encoding_opts);
         ZDSWriteOpts change_opts{.zds = &change_zds, .dsname = dsn};
         rc = zds_write(change_opts, "modified binary content");
         ExpectWithContext(rc, change_zds.diag.e_msg).ToBe(0);
 
         ZDS stale_zds{};
-        stale_zds.encoding_opts.data_type = eDataTypeBinary;
+        zut_prepare_encoding("binary", &stale_zds.encoding_opts);
         strcpy(stale_zds.etag, stale_etag.c_str());
         ZDSWriteOpts stale_opts{.zds = &stale_zds, .dsname = dsn};
         rc = zds_write(stale_opts, "conflicting binary write");
         Expect(rc).Not().ToBe(0);
         Expect(std::string(stale_zds.diag.e_msg)).ToContain("Etag mismatch");
+      });
+
+      // PDS member writes use BPAM, and streamed writes read from a pipe; both validate the etag too
+      auto write_binary_member = [&](const std::string &member, bool streamed, ZDS &zds) -> int
+      {
+        const std::string payload = [&]()
+        {
+          std::string bytes;
+          for (int i = 0; i < 200; i++)
+          {
+            bytes.push_back(static_cast<char>((i * 7 + 1) & 0xFF));
+          }
+          return bytes;
+        }();
+        zut_prepare_encoding("binary", &zds.encoding_opts);
+        ZDSWriteOpts opts{.zds = &zds, .dsname = member};
+        if (!streamed)
+        {
+          return zds_write(opts, payload);
+        }
+
+        const std::string temp_file = "/tmp/zds_bin_etag_" + std::to_string(getpid());
+        std::ofstream temp_out(temp_file);
+        temp_out << zbase64::encode(payload);
+        temp_out.close();
+        size_t content_len = 0;
+        const int rc = zds_write_streamed(opts, temp_file, &content_len);
+        unlink(temp_file.c_str());
+        return rc;
+      };
+
+      auto expect_valid_etag_accepted_on_member = [&](bool streamed) -> void
+      {
+        ZDS zds = {0};
+        std::string dsn = get_random_ds(3);
+        created_dsns.push_back(dsn);
+        create_pds(&zds, dsn);
+        const std::string member = dsn + "(BIN)";
+
+        ZDS first{};
+        int rc = write_binary_member(member, streamed, first);
+        ExpectWithContext(rc, first.diag.e_msg).ToBe(0);
+        Expect(std::string(first.etag).empty()).ToBe(false);
+
+        ZDS second{};
+        strcpy(second.etag, first.etag);
+        rc = write_binary_member(member, streamed, second);
+        ExpectWithContext(rc, second.diag.e_msg).ToBe(0);
+        Expect(std::string(second.etag)).ToBe(std::string(first.etag));
+      };
+
+      it("should accept a valid etag on binary member write", [&]() -> void
+      {
+        expect_valid_etag_accepted_on_member(false);
+      });
+
+      it("should accept a valid etag on streamed binary member write", [&]() -> void
+      {
+        expect_valid_etag_accepted_on_member(true);
       });
 
       it("should detect a same-length change that leaves Adler-32 unchanged", [&]() -> void
