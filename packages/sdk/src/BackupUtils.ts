@@ -29,7 +29,8 @@ export interface BackupTransferOptions extends backup.BackupJobOptions {
 export type BackupToFileOptions = BackupTransferOptions &
     Pick<backup.CreateBackupRequest, "primarySpace" | "secondarySpace">;
 
-export type RestoreFromFileOptions = BackupTransferOptions & Pick<backup.RestoreBackupRequest, "replace">;
+export type RestoreFromFileOptions = BackupTransferOptions &
+    Pick<backup.RestoreBackupRequest, "replace" | "catalog" | "rename">;
 
 // biome-ignore lint/complexity/noStaticOnlyClass: Utilities class has static methods
 export class BackupUtils {
@@ -67,6 +68,7 @@ export class BackupUtils {
 
     /**
      * Uploads a local archive, then restores its resources to their original names.
+     * Use the `rename` option to restore resources to new names.
      * The temporary archive on the server is always deleted.
      * @param client Client that is connected to the server
      * @param localFile Path of a local archive from `backupToFile`

@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- `c`: Added the `zo backup create` and `zo backup restore` commands and the `createBackup` and `restoreBackup` RPC methods. They back up data sets (VSAM included) and USS files or directories into a pax archive and restore them. Data sets use a DFSMSdss batch job; the `--volume` and `--job-card` options set site-specific values. [#1256](https://github.com/zowe/zo/pull/1256)
+- `c`: Added the `zo backup create` and `zo backup restore` commands and the `createBackup` and `restoreBackup` RPC methods. They back up data sets (VSAM included) and USS files or directories into a pax archive and restore them. Data sets use a DFSMSdss batch job; the `--volume` and `--job-card` options set site-specific values. The `--catalog` and `--rename` options of `zo backup restore` (RPC fields `catalog` and `rename`) set the catalog of the restored data sets and restore resources to new names. [#1256](https://github.com/zowe/zo/pull/1256)
 - `c`: The `zo server` now passes a JSON array of strings in the request parameters to the command as a multi-value argument. [#1256](https://github.com/zowe/zo/pull/1256)
 
 ## `1.2.1`

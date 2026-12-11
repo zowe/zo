@@ -61,6 +61,16 @@ export interface RestoreBackupRequest extends common.CommandRequest<"restoreBack
      * Replace resources that exist. Defaults to false.
      */
     replace?: boolean;
+    /**
+     * Catalog for the restored data sets (DFSMSdss RECATALOG). If omitted, the system uses the standard order of search.
+     */
+    catalog?: string;
+    /**
+     * New names for restored resources. Each item is "OLD=NEW", split at the first "=".
+     * If OLD starts with "/", the item renames a USS path and the paths below it. NEW must be an absolute path.
+     * All other items rename data sets (DFSMSdss RENAMEUNCONDITIONAL). OLD and NEW can be DFSMSdss data set filters.
+     */
+    rename?: string[];
 }
 
 export interface RestoreBackupResponse extends common.CommandResponse {

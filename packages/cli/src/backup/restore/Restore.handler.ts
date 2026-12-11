@@ -18,8 +18,14 @@ export default class RestoreBackupHandler extends SshBaseHandler {
         params: IHandlerParameters,
         client: ZSshClient,
     ): Promise<backup.RestoreBackupResponse> {
-        const { localFile, volume, jobCard, replace } = params.arguments;
-        const response = await BackupUtils.restoreFromFile(client, localFile, { volume, jobCard, replace });
+        const { localFile, volume, jobCard, replace, catalog, rename } = params.arguments;
+        const response = await BackupUtils.restoreFromFile(client, localFile, {
+            volume,
+            jobCard,
+            replace,
+            catalog,
+            rename,
+        });
 
         const message = `Restore of ${response.resourceCount} resource(s) from ${localFile} completed`;
         params.response.data.setMessage(message);

@@ -123,6 +123,22 @@ describe("BackupUtils", () => {
             expect(client.uploaded).toBe(ARCHIVE);
         });
 
+        it("should pass the catalog and the new names to the restore", async () => {
+            const rename = ["MY.VSAM=MY.VSAM.COPY", "/u/me/dir=/u/me/dir.copy"];
+            await BackupUtils.restoreFromFile(client, localFile, {
+                remoteFile: "/u/me/x.pax",
+                catalog: "UCAT.TEST",
+                rename,
+            });
+
+            expect(client.mock.mock.calls[2][0]).toEqual({
+                command: "restoreBackup",
+                file: "/u/me/x.pax",
+                catalog: "UCAT.TEST",
+                rename,
+            });
+        });
+
         it("should delete the remote archive if the restore fails", async () => {
             client.failOn = "restoreBackup";
             await expect(BackupUtils.restoreFromFile(client, localFile)).rejects.toThrow("restoreBackup failed");

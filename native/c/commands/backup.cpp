@@ -51,6 +51,20 @@ struct JobOptions
   std::string volume;
 };
 
+struct RenameRule
+{
+  bool is_dataset;
+  std::string from;
+  std::string to;
+};
+
+struct RestoreOptions
+{
+  bool replace;
+  std::string catalog;
+  std::vector<RenameRule> renames;
+};
+
 struct ResourceEntry
 {
   bool is_dataset;
@@ -269,6 +283,89 @@ JobOptions get_job_options(InvocationContext &context, const WorkDataSets &work,
   return options;
 }
 
+std::string strip_trailing_slashes(std::string path)
+{
+  while (path.size() > 1 && path.back() == '/')
+  {
+    path.pop_back();
+  }
+  return path;
+}
+
+// Parses one "OLD=NEW" item. An old name that starts with '/' is a USS path. All other names are data set names.
+RenameRule parse_rename(const std::string &item)
+{
+  const size_t pos = item.find('=');
+  if (pos == std::string::npos || pos == 0 || pos + 1 == item.size())
+  {
+    throw std::runtime_error("invalid rename '" + item + "'; use the format OLD=NEW");
+  }
+
+  RenameRule rule;
+  rule.from = item.substr(0, pos);
+  rule.to = item.substr(pos + 1);
+  rule.is_dataset = rule.from[0] != '/';
+  if (rule.is_dataset)
+  {
+    rule.from = to_upper(rule.from);
+    rule.to = to_upper(rule.to);
+    if (!is_dsn_filter(rule.from) || !is_dsn_filter(rule.to))
+    {
+      throw std::runtime_error("invalid rename '" + item + "'; the two names must be valid data set names or data set filters");
+    }
+    return rule;
+  }
+
+  if (rule.to[0] != '/')
+  {
+    throw std::runtime_error("invalid rename '" + item + "'; the new name of a USS path must be an absolute path");
+  }
+  rule.from = strip_trailing_slashes(rule.from);
+  rule.to = strip_trailing_slashes(rule.to);
+  if (rule.from.size() < 2 || rule.to.size() < 2)
+  {
+    throw std::runtime_error("invalid rename '" + item + "'; the root directory is not a valid USS path for a rename");
+  }
+  return rule;
+}
+
+RestoreOptions get_restore_options(InvocationContext &context)
+{
+  RestoreOptions restore;
+  restore.replace = context.get<bool>("replace", false);
+  restore.catalog = to_upper(context.get<std::string>("catalog", ""));
+  if (!restore.catalog.empty() && (!is_dsn_filter(restore.catalog) || has_wildcard(restore.catalog)))
+  {
+    throw std::runtime_error("invalid catalog name '" + restore.catalog + "'");
+  }
+  for (const auto &item : get_string_list(context, "rename"))
+  {
+    restore.renames.push_back(parse_rename(item));
+  }
+  return restore;
+}
+
+// Returns the path to which a USS resource is restored. The first rename that matches is used.
+std::string get_uss_target(const std::string &path, const std::vector<RenameRule> &renames)
+{
+  for (const auto &rule : renames)
+  {
+    if (rule.is_dataset)
+    {
+      continue;
+    }
+    if (path == rule.from)
+    {
+      return rule.to;
+    }
+    if (path.compare(0, rule.from.size() + 1, rule.from + "/") == 0)
+    {
+      return rule.to + path.substr(rule.from.size());
+    }
+  }
+  return path;
+}
+
 std::string volume_parameter(const JobOptions &options)
 {
   return options.volume.empty() ? "" : "//             VOL=SER=" + options.volume + ",\n";
@@ -304,7 +401,7 @@ std::string build_backup_jcl(const JobOptions &options, const std::string &inclu
   return jcl;
 }
 
-std::string build_restore_jcl(const JobOptions &options, const std::string &include, const std::string &xmit_dsn, const std::string &recv_dsn, bool replace)
+std::string build_restore_jcl(const JobOptions &options, const std::string &include, const std::string &xmit_dsn, const std::string &recv_dsn, const RestoreOptions &restore)
 {
   std::string jcl = options.job_card + "\n";
   jcl += "//RECEIVE  EXEC PGM=IKJEFT01\n";
@@ -330,11 +427,28 @@ std::string build_restore_jcl(const JobOptions &options, const std::string &incl
     jcl += "    OUTDDNAME(OUTVOL1) -\n";
     jcl += "    NULLSTORCLAS -\n";
   }
-  if (replace)
+  // Each name is on its own line, because two names of 44 characters do not fit in columns 1-71
+  std::string pairs;
+  for (const auto &rule : restore.renames)
+  {
+    if (rule.is_dataset)
+    {
+      pairs += pairs.empty() ? "" : ", -\n";
+      pairs += "      (" + rule.from + ", -\n";
+      pairs += "       " + rule.to + ")";
+    }
+  }
+  if (!pairs.empty())
+  {
+    jcl += "    RENAMEUNCONDITIONAL( -\n";
+    jcl += pairs + " -\n";
+    jcl += "    ) -\n";
+  }
+  if (restore.replace)
   {
     jcl += "    REPLACEUNCONDITIONAL -\n";
   }
-  jcl += "    CATALOG\n";
+  jcl += restore.catalog.empty() ? "    CATALOG\n" : "    RECATALOG(" + restore.catalog + ")\n";
   jcl += "/*\n";
   return jcl;
 }
@@ -594,7 +708,7 @@ bool check_archive_members(InvocationContext &context, const std::string &archiv
   return true;
 }
 
-bool restore_dataset(InvocationContext &context, const JobOptions &options, WorkDataSets &work, size_t index, const ResourceEntry &entry, const std::string &source)
+bool restore_dataset(InvocationContext &context, const JobOptions &options, const RestoreOptions &restore, WorkDataSets &work, size_t index, const ResourceEntry &entry, const std::string &source)
 {
   struct stat info{};
   if (!path_exists(source, &info) || !S_ISREG(info.st_mode))
@@ -634,10 +748,10 @@ bool restore_dataset(InvocationContext &context, const JobOptions &options, Work
   context.update_heartbeat();
 
   // DFSMSdss ends with return code 4 for some successful restores, for example ADR730W for a VSAM cluster
-  return run_job(context, build_restore_jcl(options, entry.pattern, xmit_dsn, recv_dsn, context.get<bool>("replace", false)), 4);
+  return run_job(context, build_restore_jcl(options, entry.pattern, xmit_dsn, recv_dsn, restore), 4);
 }
 
-bool restore_uss(InvocationContext &context, const ResourceEntry &entry, const std::string &source)
+bool restore_uss(InvocationContext &context, const ResourceEntry &entry, const std::string &source, const std::string &target, bool replace)
 {
   struct stat source_info{};
   if (!path_exists(source, &source_info))
@@ -645,9 +759,9 @@ bool restore_uss(InvocationContext &context, const ResourceEntry &entry, const s
     context.error_stream() << "Error: the archive does not contain the data for '" << entry.pattern << "'" << std::endl;
     return false;
   }
-  if (path_exists(entry.pattern) && !context.get<bool>("replace", false))
+  if (path_exists(target) && !replace)
   {
-    context.error_stream() << "Error: '" << entry.pattern << "' already exists. Use the replace option to overwrite it." << std::endl;
+    context.error_stream() << "Error: '" << target << "' already exists. Use the replace option to overwrite it." << std::endl;
     return false;
   }
 
@@ -655,9 +769,9 @@ bool restore_uss(InvocationContext &context, const ResourceEntry &entry, const s
   const bool is_dir = S_ISDIR(source_info.st_mode);
   const std::string script = is_dir ? "mkdir -p \"$2\" && cp -pR \"$1\"/. \"$2\"" : "mkdir -p \"$(dirname \"$2\")\" && cp -p \"$1\" \"$2\"";
   std::string output;
-  if (run_script(script, {source, entry.pattern}, output) != 0)
+  if (run_script(script, {source, target}, output) != 0)
   {
-    context.error_stream() << "Error: could not restore '" << entry.pattern << "'" << std::endl;
+    context.error_stream() << "Error: could not restore '" << target << "'" << std::endl;
     context.error_stream() << "  Details: " << output << std::endl;
     return false;
   }
@@ -730,6 +844,8 @@ int backup_restore(InvocationContext &context)
     context.error_stream() << "Error: specify an archive file" << std::endl;
     return RTNCD_FAILURE;
   }
+  // Reject options that are not valid before the restore of the first resource
+  const RestoreOptions restore = get_restore_options(context);
   const std::string archive = absolute_path(file);
   if (!check_archive_members(context, archive))
   {
@@ -758,7 +874,13 @@ int backup_restore(InvocationContext &context)
   for (size_t i = 0; i < entries.size(); i++)
   {
     const auto &entry = entries[i];
-    context.output_stream() << "Restoring " << (entry.is_dataset ? "data set " : "USS path ") << entry.pattern << std::endl;
+    const std::string target = entry.is_dataset ? entry.pattern : get_uss_target(entry.pattern, restore.renames);
+    context.output_stream() << "Restoring " << (entry.is_dataset ? "data set " : "USS path ") << entry.pattern;
+    if (target != entry.pattern)
+    {
+      context.output_stream() << " to " << target;
+    }
+    context.output_stream() << std::endl;
     // Archives from the sysprog plug-in keep data sets in "ds/" and USS resources in "uss/"
     const std::string subdir = entry.is_dataset ? "/ds/" : "/uss/";
     std::string source = work_dir.path() + "/" + entry.from;
@@ -766,7 +888,7 @@ int backup_restore(InvocationContext &context)
     {
       source = work_dir.path() + subdir + entry.from;
     }
-    const bool ok = entry.is_dataset ? restore_dataset(context, options, work_dsns, i, entry, source) : restore_uss(context, entry, source);
+    const bool ok = entry.is_dataset ? restore_dataset(context, options, restore, work_dsns, i, entry, source) : restore_uss(context, entry, source, target, restore.replace);
     if (!ok)
     {
       return RTNCD_FAILURE;
@@ -826,12 +948,15 @@ void register_commands(parser::Command &root_command)
   create_cmd->add_example("Back up all data sets that match a filter", "zo backup create \"MY.APP.**\" --file /u/me/app.pax --volume WRK001");
   backup_group->add_command(create_cmd);
 
-  auto restore_cmd = command_ptr(new Command("restore", "restore the resources in an archive from 'backup create' to their original names"));
+  auto restore_cmd = command_ptr(new Command("restore", "restore the resources in an archive from 'backup create' to their original names or to new names"));
   restore_cmd->add_keyword_arg("file", make_aliases("--file", "-f"), "USS path of the archive", ArgType_Single, true);
   add_job_args(restore_cmd);
   restore_cmd->add_keyword_arg("replace", make_aliases("--replace", "-r"), "replace resources that exist", ArgType_Flag, false, ArgValue(false));
+  restore_cmd->add_keyword_arg("catalog", make_aliases("--catalog", "--cat"), "catalog for the restored data sets. Default: the system uses the standard order of search", ArgType_Single, false, ArgValue(), true);
+  restore_cmd->add_keyword_arg("rename", make_aliases("--rename", "--rn"), "new names for restored resources, in the format OLD=NEW. A data set name can be a DFSMSdss filter. A USS path also applies to the paths below it", ArgType_Multiple, false, ArgValue(), true);
   restore_cmd->set_handler(handle_backup_restore);
   restore_cmd->add_example("Restore an archive and replace the resources that exist", "zo backup restore --file /u/me/backup.pax --replace");
+  restore_cmd->add_example("Restore a data set and a directory to new names", "zo backup restore --file /u/me/backup.pax --rename MY.VSAM.CLUSTER=MY.VSAM.COPY /u/me/project=/u/me/project.copy");
   backup_group->add_command(restore_cmd);
 
   root_command.add_command(backup_group);

@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- Added the `zowe zo backup create` and `zowe zo backup restore` commands to back up data sets (VSAM included) and USS files or directories to a local archive, and to restore them. [#1256](https://github.com/zowe/zo/pull/1256)
+- Added the `zowe zo backup create` and `zowe zo backup restore` commands to back up data sets (VSAM included) and USS files or directories to a local archive, and to restore them. The `--catalog` and `--rename` options of `zowe zo backup restore` set the catalog of the restored data sets and restore resources to new names. [#1256](https://github.com/zowe/zo/pull/1256)
 
 ## `1.2.1`
 

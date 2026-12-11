@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- Added the `backup.create` and `backup.restore` RPC methods, and the `BackupUtils.backupToFile` and `BackupUtils.restoreFromFile` methods that transfer the archive to and from a local file. They back up and restore data sets (VSAM included) and USS files or directories. [#1256](https://github.com/zowe/zo/pull/1256)
+- Added the `backup.create` and `backup.restore` RPC methods, and the `BackupUtils.backupToFile` and `BackupUtils.restoreFromFile` methods that transfer the archive to and from a local file. They back up and restore data sets (VSAM included) and USS files or directories. The `catalog` and `rename` options of a restore set the catalog of the restored data sets and restore resources to new names. [#1256](https://github.com/zowe/zo/pull/1256)
 
 ## `1.2.1`
 

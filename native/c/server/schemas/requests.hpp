@@ -52,7 +52,9 @@ ZJSON_SCHEMA(RestoreBackupRequest,
     FIELD_OPTIONAL(volume, STRING),
     FIELD_OPTIONAL(jobCard, STRING),
     FIELD_REQUIRED(file, STRING),
-    FIELD_OPTIONAL(replace, BOOL)
+    FIELD_OPTIONAL(replace, BOOL),
+    FIELD_OPTIONAL(catalog, STRING),
+    FIELD_OPTIONAL_ARRAY(rename, STRING)
 );
 
 struct CreateKeyringRequest {};

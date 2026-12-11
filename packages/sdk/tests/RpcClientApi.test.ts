@@ -30,11 +30,18 @@ describe("RpcClientApi", () => {
             resources: ["MY.VSAM"],
             file: "/u/me/backup.pax",
         });
-        await client.backup.restore({ file: "/u/me/backup.pax", replace: true });
+        await client.backup.restore({
+            file: "/u/me/backup.pax",
+            replace: true,
+            catalog: "UCAT.TEST",
+            rename: ["MY.VSAM=MY.VSAM.COPY"],
+        });
         expect(client.request).toHaveBeenCalledWith({
             command: "restoreBackup",
             file: "/u/me/backup.pax",
             replace: true,
+            catalog: "UCAT.TEST",
+            rename: ["MY.VSAM=MY.VSAM.COPY"],
         });
     });
 
