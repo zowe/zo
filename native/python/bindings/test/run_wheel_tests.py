@@ -17,6 +17,12 @@ def run_logged(command, work, env):
         subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
 
+def convert_to_utf8(source, target):
+    with target.open("wb") as output:
+        subprocess.run(["iconv", "-f", "IBM-1047", "-t", "UTF-8", str(source)], stdout=output, check=True)
+    subprocess.run(["chtag", "-t", "-c", "UTF-8", str(target)], check=True)
+
+
 def test_wheel(wheel, args):
     wheel = wheel.resolve()
     print(f"Testing wheel: {wheel.name}", flush=True)
@@ -28,17 +34,16 @@ def test_wheel(wheel, args):
     run_logged([executable, "-m", "venv", str(work / "venv")], work, env)
     python = str(work / "venv/bin/python")
     run_logged([python, "-m", "pip", "install", "--quiet", "--no-index", str(wheel)], work, env)
-    run_logged([python, "-m", "pip", "install", "--quiet", "pytest==9.0.3", "pyyaml==6.0.2"], work, env)
+    sources = Path(__file__).resolve().parent
+    requirements = work / "requirements.txt"
+    convert_to_utf8(sources / "requirements.txt", requirements)
+    run_logged([python, "-m", "pip", "install", "--quiet", "-r", str(requirements)], work, env)
     tests = work / "tests"
     tests.mkdir()
-    sources = Path(__file__).resolve().parent
     for source in sources.glob("test_*.py"):
         if source.stem.endswith("_utf8"):
             continue
-        target = tests / source.name
-        with target.open("wb") as output:
-            subprocess.run(["iconv", "-f", "IBM-1047", "-t", "UTF-8", str(source)], stdout=output, check=True)
-        subprocess.run(["chtag", "-t", "-c", "UTF-8", str(target)], check=True)
+        convert_to_utf8(source, tests / source.name)
     selected = ["test_wheel_installation.py", "test_swig_lifetimes.py"]
     if args.functional:
         prefix = "W" + uuid.uuid4().hex[:7].upper()
