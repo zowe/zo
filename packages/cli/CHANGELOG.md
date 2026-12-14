@@ -4,7 +4,7 @@ All notable changes to the Client code for "zowex-for-zowe-cli" are documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
-## Recent Changes
+## `1.2.1`
 
 - Added SSH server identity verification before the CLI sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
 - Updated dependencies. [#1254](https://github.com/zowe/zo/pull/1254)
