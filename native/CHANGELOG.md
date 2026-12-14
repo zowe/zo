@@ -6,6 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
+- `c`: `zoa console issue` now checks READ access to the OPERCMDS profile `MVS.MCSOPER.<console-name>` under the invoking user's identity before activating a console. When the security product makes no decision, only the invoking user's default console names (user ID truncated to 7 characters plus a digit) are accepted, so one user can no longer hold another user's console names; other names need a profile that permits them.
 - `c`: Updated `--response-format-csv` output to follow RFC 4180: fields that contain a comma, a double quote, or a control character are now enclosed in double quotes, with embedded double quotes doubled. The `zo uss list` text output (short, long, and CSV) now shows control characters and backslashes in file names as escape sequences, such as `\n`, `\t`, `\001`, and `\\`; the structured `--json` and RPC results still return the original names. [#1245](https://github.com/zowe/zo/pull/1245)
 
 ## `1.2.0`

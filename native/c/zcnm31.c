@@ -88,6 +88,95 @@ int zcnm1act(ZCN *zcn)
 }
 
 #if defined(__IBM_METAL__)
+#define RACROUTE_AUTH_MODEL(racroutem)                \
+  __asm(                                              \
+      "*                                          \n" \
+      " RACROUTE REQUEST=AUTH,RELEASE=7790,MF=L   \n" \
+      "*                                          \n" \
+      : "DS"(racroutem));
+#else
+#define RACROUTE_AUTH_MODEL(racroutem) void *racroutem;
+#endif
+
+RACROUTE_AUTH_MODEL(racroute_auth_model);
+
+// No ACEE= keyword: RACF checks the task ACEE (TCBSENV) or, without one, the address space ACEE (ASXBSENV)
+#if defined(__IBM_METAL__)
+#define RACROUTE_AUTH_READ(worka, class_name, entity, rc, plist)  \
+  __asm(                                                          \
+      "*                                                      \n" \
+      " RACROUTE REQUEST=AUTH,"                                   \
+      "WORKA=%2,"                                                 \
+      "CLASS=%3,"                                                 \
+      "ENTITYX=%4,"                                               \
+      "ATTR=READ,"                                                \
+      "LOG=ASIS,"                                                 \
+      "RELEASE=7790,"                                             \
+      "MF=(E,%0)                                              \n" \
+      "*                                                      \n" \
+      " ST 15,%1                                              \n" \
+      "*                                                      \n" \
+      : "+m"(plist), "=m"(rc)                                     \
+      : "m"(worka), "m"(class_name), "m"(entity)                  \
+      : "r0", "r1", "r14", "r15");
+#else
+#define RACROUTE_AUTH_READ(worka, class_name, entity, rc, plist)
+#endif
+
+#define ZCN_MCSOPER_PREFIX "MVS.MCSOPER."
+#define ZCN_SAF_WORKA_SIZE 512
+
+typedef struct
+{
+  unsigned char len;
+  char name[8];
+} SAF_CLASS;
+
+typedef struct
+{
+  uint16_t buffer_len;
+  uint16_t name_len;
+  char name[sizeof(ZCN_MCSOPER_PREFIX) - 1 + sizeof(((ZCN *)0)->console_name)];
+} SAF_ENTITYX;
+
+// Check READ access to OPERCMDS MVS.MCSOPER.<console name>; SAF rc in service_rc, RACF rc/rsn in service_rsn/service_rsn_secondary
+int zcnm1aut(ZCN *zcn)
+{
+  RACROUTE_AUTH_MODEL(dsa_racroute_model);
+  dsa_racroute_model = racroute_auth_model;
+
+  char work_area[ZCN_SAF_WORKA_SIZE];
+  SAF_CLASS class_name = {0};
+  SAF_ENTITYX entity = {0};
+  int saf_rc = 0;
+
+  class_name.len = sizeof(class_name.name);
+  memcpy(class_name.name, "OPERCMDS", sizeof(class_name.name));
+
+  // the ESM checks the name MCSOPER activates: the console name field less its blank padding
+  int name_len = sizeof(zcn->console_name);
+  while (name_len > 0 && ' ' == zcn->console_name[name_len - 1])
+  {
+    name_len--;
+  }
+  memcpy(entity.name, ZCN_MCSOPER_PREFIX, sizeof(ZCN_MCSOPER_PREFIX) - 1);
+  memcpy(entity.name + sizeof(ZCN_MCSOPER_PREFIX) - 1, zcn->console_name, name_len);
+  entity.buffer_len = sizeof(entity.name);
+  entity.name_len = (uint16_t)(sizeof(ZCN_MCSOPER_PREFIX) - 1 + name_len);
+
+  strcpy(zcn->diag.service_name, "RACROUTE_AUTH");
+  RACROUTE_AUTH_READ(work_area, class_name, entity, saf_rc, dsa_racroute_model);
+
+  // RACF return and reason codes occupy the first two words of the RACROUTE parameter list (ICHSAFP)
+  const int *safp = (const int *)&dsa_racroute_model;
+  zcn->diag.service_rc = saf_rc;
+  zcn->diag.service_rsn = safp[0];
+  zcn->diag.service_rsn_secondary = safp[1];
+
+  return RTNCD_SUCCESS;
+}
+
+#if defined(__IBM_METAL__)
 #define MGCRE_MODEL(mgcrem)         \
   __asm(                            \
       "*                        \n" \

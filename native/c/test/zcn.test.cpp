@@ -15,6 +15,7 @@
 
 #include "ztest.hpp"
 #include "../zcn.hpp"
+#include "../zut.hpp"
 
 using namespace ztst;
 
@@ -36,6 +37,31 @@ void zcn_tests()
 
       rc = zcn_deactivate(&zcn);
       ExpectWithContext(rc, zcn.diag.e_msg).ToBe(RTNCD_FAILURE);
+    });
+
+    it("should accept only the default console names derived from a user ID", []() -> void
+    {
+      Expect(zcn_is_default_console_name("IBMUSER", "IBMUSER0")).ToBe(true);
+      Expect(zcn_is_default_console_name("IBMUSER", "ibmuser9")).ToBe(true);
+      Expect(zcn_is_default_console_name("LONGUSER", "LONGUSE5")).ToBe(true);
+      Expect(zcn_is_default_console_name("BOB", "BOB1")).ToBe(true);
+
+      Expect(zcn_is_default_console_name("IBMUSER", "IBMUSER")).ToBe(false);
+      Expect(zcn_is_default_console_name("LONGUSER", "LONGUSER")).ToBe(false);
+      Expect(zcn_is_default_console_name("LONGUSER", "LONGUSEA")).ToBe(false);
+      Expect(zcn_is_default_console_name("BOB", "BOB10")).ToBe(false);
+      Expect(zcn_is_default_console_name("BOB", "BOX1")).ToBe(false);
+      Expect(zcn_is_default_console_name("BOB", "ALICE1")).ToBe(false);
+      Expect(zcn_is_default_console_name("", "1")).ToBe(false);
+    });
+
+    it("should build a default console name that it accepts", []() -> void
+    {
+      std::string user;
+      std::string console_name;
+      Expect(zut_get_current_user(user)).ToBe(0);
+      Expect(zcn_build_default_console_name(console_name)).ToBe(0);
+      Expect(zcn_is_default_console_name(user, console_name)).ToBe(true);
     });
 
     //  it("should be able to activate and deactivate a console",

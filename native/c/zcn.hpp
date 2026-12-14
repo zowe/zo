@@ -26,8 +26,20 @@
 int zcn_build_default_console_name(std::string &name);
 
 /**
+ * @brief Whether a console name is one of the default names for a user ID:
+ * the user ID truncated to 7 characters plus one digit, compared case-insensitively
+ *
+ * @param user user ID
+ * @param console_name console name without blank padding
+ * @return true if `zcn_build_default_console_name` can produce the name for the user
+ */
+bool zcn_is_default_console_name(const std::string &user, const std::string &console_name);
+
+/**
  * @brief Activate extended console
  * @note Prefer `ZcnSession` for RAII-managed usage. When using this API directly you MUST call `zcn_deactivate` to prevent resource leaks.
+ * @note Before activation, READ access to OPERCMDS `MVS.MCSOPER.<name>` is checked under the caller's ACEE. When the
+ * security product makes no decision, only the caller's default console names (see `zcn_is_default_console_name`) are accepted.
  * @param zcn extended console returned attributes and error information
  * @param name console name, max of 8 characters e.g. MYCONSOL
  * @return int 0 for success; non zero otherwise

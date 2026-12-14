@@ -24,6 +24,7 @@ extern "C"
 #endif
 
   int ZCNACT(ZCN *);
+  int ZCNAUTH(ZCN *);
   int ZCNPUT(ZCN *, const char *);
   int ZCNGET(ZCN *, char *);
   int ZCNDACT(ZCN *);

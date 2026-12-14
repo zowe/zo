@@ -58,6 +58,41 @@ int ZCNACT(ZCN *zcn)
   return rc;
 }
 
+#pragma prolog(ZCNAUTH, " ZWEPROLG NEWDSA=(YES,128) ")
+#pragma epilog(ZCNAUTH, " ZWEEPILG ")
+int ZCNAUTH(ZCN *zcn)
+{
+  int rc = 0;
+  rc = test_auth();
+  if (0 != rc)
+  {
+    strcpy(zcn->diag.service_name, "TESTAUTH");
+    ZDIAG_SET_MSG(&zcn->diag, "Not authorized - %d", rc);
+    zcn->diag.detail_rc = ZCN_RTNCD_NOT_AUTH;
+    return RTNCD_FAILURE;
+  }
+
+  ZRCVY_ENV zenv = {0};
+
+  if (0 == enable_recovery(&zenv))
+  {
+    ZCN zcn31 = {0};
+    memcpy(&zcn31, zcn, sizeof(ZCN));
+    rc = zcnm1aut(&zcn31);
+    memcpy(zcn, &zcn31, sizeof(ZCN));
+  }
+  else
+  {
+    zcn->diag.e_msg_len = sprintf(zcn->diag.e_msg, "Unexpected abend occurred during console authorization check (rc:%X, rsn:%X)",
+                                  zenv.abend_rc, zenv.abend_rsn);
+    rc = RTNCD_FAILURE;
+  }
+
+  disable_recovery(&zenv);
+
+  return rc;
+}
+
 #pragma prolog(ZCNPUT, " ZWEPROLG NEWDSA=(YES,128) ")
 #pragma epilog(ZCNPUT, " ZWEEPILG ")
 int ZCNPUT(ZCN *zcn, const char *command)

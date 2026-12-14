@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -25,6 +26,13 @@
 #include "zut.hpp"
 #include "zcntype.h"
 
+// default console names are the user ID truncated to this length plus one digit
+static constexpr std::string::size_type ZCN_USER_STEM_LEN = 7;
+
+// RACROUTE REQUEST=AUTH SAF return codes
+static constexpr int ZCN_SAF_RC_AUTHORIZED = 0;
+static constexpr int ZCN_SAF_RC_NO_DECISION = 4;
+
 int zcn_build_default_console_name(std::string &name)
 {
   name.clear();
@@ -34,14 +42,75 @@ int zcn_build_default_console_name(std::string &name)
     name.clear();
     return RTNCD_FAILURE;
   }
-  if (name.length() > 7)
+  if (name.length() > ZCN_USER_STEM_LEN)
   {
-    name.erase(7);
+    name.erase(ZCN_USER_STEM_LEN);
   }
 
   static std::atomic<unsigned int> console_seq(0);
   name += std::to_string(((unsigned int)getpid() + console_seq++) % 10u);
   return RTNCD_SUCCESS;
+}
+
+bool zcn_is_default_console_name(const std::string &user, const std::string &console_name)
+{
+  const std::string::size_type stem_len = std::min(user.length(), ZCN_USER_STEM_LEN);
+  if (0 == stem_len || console_name.length() != stem_len + 1)
+  {
+    return false;
+  }
+
+  const char suffix = console_name[stem_len];
+  if (suffix < '0' || suffix > '9')
+  {
+    return false;
+  }
+
+  for (std::string::size_type i = 0; i < stem_len; i++)
+  {
+    if (toupper((unsigned char)user[i]) != toupper((unsigned char)console_name[i]))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+// EMCS console names are one system-wide namespace: without an ESM decision, only the caller's default names may be activated
+static int zcn_authorize_console_name(ZCN *zcn)
+{
+  int rc = ZCNAUTH(zcn);
+  if (0 != rc)
+  {
+    return rc;
+  }
+
+  const int saf_rc = zcn->diag.service_rc;
+  if (ZCN_SAF_RC_AUTHORIZED == saf_rc)
+  {
+    return RTNCD_SUCCESS;
+  }
+
+  std::string name(zcn->console_name, sizeof(zcn->console_name));
+  zut_rtrim(name);
+
+  if (ZCN_SAF_RC_NO_DECISION == saf_rc)
+  {
+    std::string user;
+    if (0 == zut_get_current_user(user) && zcn_is_default_console_name(user, name))
+    {
+      return RTNCD_SUCCESS;
+    }
+    ZDIAG_SET_MSG(&zcn->diag, "Console name '%s' is not derived from user ID '%s' and no OPERCMDS profile grants READ access to MVS.MCSOPER.%s",
+                  name.c_str(), user.c_str(), name.c_str());
+  }
+  else
+  {
+    ZDIAG_SET_MSG(&zcn->diag, "Not permitted to activate console '%s': READ access to MVS.MCSOPER.%s in the OPERCMDS class is required (SAF rc: %d, RACF rc: %d, RACF rsn: %d)",
+                  name.c_str(), name.c_str(), saf_rc, zcn->diag.service_rsn, zcn->diag.service_rsn_secondary);
+  }
+  zcn->diag.detail_rc = ZCN_RTNCD_NOT_AUTH;
+  return RTNCD_FAILURE;
 }
 
 int zcn_activate(ZCN *zcn, const std::string &console_name)
@@ -53,6 +122,12 @@ int zcn_activate(ZCN *zcn, const std::string &console_name)
   memset(zcn->cart, 0x00, sizeof(zcn->cart));
 
   zut_uppercase_pad_truncate(zcn->console_name, console_name, sizeof(zcn->console_name));
+
+  rc = zcn_authorize_console_name(zcn);
+  if (0 != rc)
+  {
+    return rc;
+  }
 
   zcn->ecb = (unsigned int *)__malloc31(sizeof(unsigned int));
   if (nullptr == zcn->ecb)

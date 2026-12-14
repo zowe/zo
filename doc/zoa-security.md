@@ -21,7 +21,7 @@ manual procedure described below.
 | Who can run it | UNIX owner/group/mode on the `zoa` file | Execute permission is the first gate |
 | APF authorization | `extattr +ap` set by a sysprog; `TESTAUTH` at every console entry point | Without the attribute, console commands fail closed (`Not authorized`) |
 | Address-space isolation | `extattr -s` (set at build) + kernel APF-state rules | `zoa` never runs in a shared address space, regardless of `_BPX_SHAREAS` |
-| Console activation | ESM `MVS.MCSOPER.<console>` profiles (OPERCMDS class) | Sites control who may activate a console, per user |
+| Console activation | ESM `MVS.MCSOPER.<console>` profiles (OPERCMDS class), checked under the **invoking user's identity** before activation | Sites control who may activate a console, per user; without a matching profile a user may activate only the default names derived from their own user ID |
 | Command authority | ESM OPERCMDS profiles (`MVS.*`) checked under the **invoking user's identity** | Each command is individually authorized and audited (SMF) |
 | Fallback authority | Console `AUTH` attribute from the user's OPERPARM segment (default `INFO`) | With no OPERCMDS decision, only informational commands succeed |
 | Privilege drop | Pre-command hook (`ZUTNOAUT`) | Non-console commands (`version`, help, interactive) relinquish authorization before running, fail closed |
@@ -121,13 +121,35 @@ therefore the user ID truncated to 7 characters, not the full user ID:
 | `LONGUSER` (8) | `LONGUSE0` - `LONGUSE9` | `MVS.MCSOPER.LONGUSE*` |
 
 For an 8-character user ID, a profile named after the full user ID does not
-cover the names actually used, and activation fails with
-`MCSOPER_ACTIVATE ... service_rc: 12` even when that profile carries an
-explicit permit. Check the ESM's generic or masking rules for how a prefix
-expands.
+cover the names actually used. Where a broader profile denies them, activation
+fails with `Not permitted to activate console ... (SAF rc: 8 ...)` even though
+the full-user-ID profile carries an explicit permit. Check the ESM's generic or
+masking rules for how a prefix expands.
 
-A site may use its own naming scheme instead by authorizing a prefix and
-passing `--console-name` (CLI) or `consoleName` (RPC):
+`zoa` checks READ access to `MVS.MCSOPER.<console-name>` under the invoking
+user's identity before it activates the console, and binds console names to
+that user:
+
+| ESM decision for `MVS.MCSOPER.<console-name>` | Result |
+| --- | --- |
+| READ permitted | The console is activated |
+| Denied | Activation fails with `Not permitted to activate console ...` |
+| No decision (no profile covers the name, or OPERCMDS is inactive) | Only the invoking user's default names are activated; any other name fails with `Console name '<name>' is not derived from user ID '<user>' ...` |
+
+EMCS console names are one namespace across the system, and a name that is
+already active cannot be activated again. Without this binding, any user able
+to run `zoa` could hold all ten default names of another user and deny that
+user the console. The binding covers sites with no `MVS.MCSOPER` profiles. A
+profile that permits a name overrides the binding, so to scope names per user,
+give each user's stem its own profile with `UACC(NONE)`, as in the
+[RACF](#racf), [ACF2](#acf2), and [Top Secret](#top-secret-tss) examples. A broad
+permit such as `MVS.MCSOPER.**` with `UACC(READ)` makes every name available to
+every user again. Users whose IDs share the same first 7 characters share the
+same ten default names.
+
+A site may use its own naming scheme by authorizing a prefix and passing
+`--console-name` (CLI) or `consoleName` (RPC). A name outside the invoking
+user's default names is accepted only when a profile permits it:
 
 ```
 RACF:  RDEFINE OPERCMDS MVS.MCSOPER.ZOWE* UACC(NONE)
@@ -139,7 +161,7 @@ TSS:   TSS PERMIT(ZOWEGRP) OPERCMDS(MVS.MCSOPER.ZOWE) ACCESS(READ)
 Give each concurrent request a distinct name. A console name identifies one
 console and cannot name two active consoles at once, so a single fixed name
 serializes requests; requests that lose the race fail activation with
-`service_rc: 4`, which is distinct from the `service_rc: 12` of a missing
+`service_rc: 4`, which is distinct from the `SAF rc: 8` of a missing
 permit. Varying a suffix inside the authorized prefix (`ZOWECON1`,
 `ZOWECON2`, ...) keeps one profile covering the whole pool, which is what the
 user-derived default does with its trailing digit.
