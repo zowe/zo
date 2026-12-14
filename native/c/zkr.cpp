@@ -9,6 +9,11 @@
  *
  */
 
+// System SSL structs embed struct tm (gsktypes.h: gsk_timeval) with the layout GSKCMS was
+// built with. XPLAT mode (e.g. inherited from Python's build flags) changes struct tm, so this
+// file must opt out before the first system header to match the library's struct layouts.
+#undef _XPLATFORM_SOURCE
+#undef __XPLAT
 #define _XOPEN_SOURCE_EXTENDED 1
 
 #include <cstdio>

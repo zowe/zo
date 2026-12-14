@@ -9,10 +9,12 @@
  *
  */
 
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import { DeferredPromise, ImperativeError, Logger } from "@zowe/imperative";
-import { type ISshSession, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
+import { type ISshSession, SshKnownHosts, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
 import { NodeSSH, type SSHExecCommandResponse } from "node-ssh";
+import type { HostVerifier } from "ssh2";
 import { SshErrors } from "../src/SshErrors";
 import { SessionContext } from "../src/utils";
 import { ZSshUtils } from "../src/ZSshUtils";
@@ -43,6 +45,10 @@ function setupSftpMocks(
 }
 
 describe("ZSshUtils", () => {
+    beforeEach(() => {
+        vi.spyOn(SshKnownHosts, "getHostKeyAlgorithms").mockReturnValue([]);
+    });
+
     it("reuses a connection only while a SessionContext is in scope", async () => {
         const connectSpy = vi.spyOn(NodeSSH.prototype, "connect").mockResolvedValue({} as any);
         const execSpy = vi
@@ -901,6 +907,200 @@ describe("ZSshUtils", () => {
         });
     });
     describe("buildSession", () => {
+        describe("host key callbacks", () => {
+            const profile = { host: "example.com", user: "testuser" };
+            const key = Buffer.from("server-public-key");
+
+            beforeEach(() => {
+                vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: "unknown" });
+            });
+
+            const verify = (session: SshSession) =>
+                new Promise<boolean>((resolve) =>
+                    (ZSshUtils.buildSshConfig(session).hostVerifier as HostVerifier)(key, resolve),
+                );
+
+            it("rejects unknown keys when callbacks are omitted", async () => {
+                const session = ZSshUtils.buildSession(profile);
+
+                expect(await verify(session)).toBe(false);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it.each([true, false])("uses the application's trust decision: %s", async (accepted) => {
+                const confirm = vi.fn().mockResolvedValue(accepted);
+                const save = vi.fn().mockResolvedValue(undefined);
+                const session = ZSshUtils.buildSession(profile, { confirm, save });
+
+                expect(confirm).not.toHaveBeenCalled();
+                expect(await verify(session)).toBe(accepted);
+                expect(confirm).toHaveBeenCalledWith(
+                    expect.objectContaining({ key: key.toString("base64"), changed: false }),
+                );
+                expect(ZSshUtils.isHostVerified(session)).toBe(accepted);
+                if (accepted) {
+                    expect(session.ISshSession.hostKey).toBe(key.toString("base64"));
+                    expect(save).toHaveBeenCalledWith(key.toString("base64"));
+                } else {
+                    expect(session.ISshSession.hostKey).toBeUndefined();
+                    expect(save).not.toHaveBeenCalled();
+                }
+                expect(profile).not.toHaveProperty("hostKey");
+                expect(session.ISshSession).not.toHaveProperty("hostKeyVerifier");
+            });
+
+            it("connects to known hosts without prompting or saving", async () => {
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                const confirm = vi.fn();
+                const save = vi.fn();
+                const session = ZSshUtils.buildSession(profile, { confirm, save });
+
+                expect(await verify(session)).toBe(true);
+                expect(confirm).not.toHaveBeenCalled();
+                expect(save).not.toHaveBeenCalled();
+            });
+
+            it("invokes prototype callbacks on the supplied instance", async () => {
+                class Callbacks {
+                    readonly calls: string[] = [];
+                    async confirm() {
+                        this.calls.push("confirm");
+                        return true;
+                    }
+                    async save() {
+                        this.calls.push("save");
+                        throw new Error("storage unavailable");
+                    }
+                    onSaveError() {
+                        this.calls.push("onSaveError");
+                    }
+                    onChanged() {
+                        this.calls.push("onChanged");
+                    }
+                }
+                const callbacks = new Callbacks();
+                const session = ZSshUtils.buildSession(profile, callbacks);
+                expect(await verify(session)).toBe(true);
+                session.ISshSession.hostKey = Buffer.from("different-key").toString("base64");
+                expect(await verify(session)).toBe(false);
+                expect(callbacks.calls).toEqual(["confirm", "save", "onSaveError", "onChanged"]);
+            });
+
+            it.each([true, false])("waits for the caller's decision (%s) before publishing a pin", async (accepted) => {
+                const confirm = vi.fn().mockResolvedValue(true);
+                const save = vi.fn();
+                const session = ZSshUtils.buildSession(profile, { confirm, save });
+                const decision = new DeferredPromise<boolean>();
+                const hostVerifier: HostVerifier = (_key, done) => {
+                    void decision.promise.then(done);
+                };
+                const config = ZSshUtils.buildSshConfig(session, { hostVerifier });
+                const result = new Promise<boolean>((resolve) => (config.hostVerifier as HostVerifier)(key, resolve));
+
+                expect(session.ISshSession.hostKey).toBeUndefined();
+                expect(save).not.toHaveBeenCalled();
+                decision.resolve(accepted);
+                expect(await result).toBe(accepted);
+                expect(save).toHaveBeenCalledTimes(accepted ? 1 : 0);
+                expect(session.ISshSession.hostKey).toBe(accepted ? key.toString("base64") : undefined);
+                if (!accepted) {
+                    session.hostKeyVerifier = undefined;
+                    expect(await verify(session)).toBe(false);
+                }
+            });
+
+            it.each([true, false])("keeps the active pin when the other attempt is canceled (%s)", async (cancel) => {
+                const first = new DeferredPromise<boolean>();
+                const second = new DeferredPromise<boolean>();
+                const confirm = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+                const save = vi.fn().mockResolvedValue(undefined);
+                const session = ZSshUtils.buildSession(profile, { confirm, save });
+                const olderConnection = new AbortController();
+                const start = (presented: Buffer, signal?: AbortSignal) => {
+                    const config = ZSshUtils.buildSshConfig(session, {}, signal);
+                    return new Promise<boolean>((resolve) => (config.hostVerifier as HostVerifier)(presented, resolve));
+                };
+                const otherKey = cancel ? key : Buffer.from("other-key");
+                const firstAttempt = start(key, olderConnection.signal);
+                const secondAttempt = start(otherKey);
+                if (cancel) olderConnection.abort();
+                second.resolve(true);
+                expect(await secondAttempt).toBe(true);
+                first.resolve(true);
+                expect(await firstAttempt).toBe(false);
+                expect(save).toHaveBeenCalledExactlyOnceWith(otherKey.toString("base64"));
+                expect(session.ISshSession.hostKey).toBe(otherKey.toString("base64"));
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+            });
+
+            it("discards pending approval when the session changes endpoints", async () => {
+                const approval = new DeferredPromise<boolean>();
+                const save = vi.fn();
+                const session = ZSshUtils.buildSession(profile, { confirm: () => approval.promise, save });
+                const result = verify(session);
+                session.ISshSession.port = 2223;
+                approval.resolve(true);
+
+                expect(await result).toBe(false);
+                expect(session.ISshSession.hostKey).toBeUndefined();
+                expect(save).not.toHaveBeenCalled();
+            });
+
+            it("reports and rejects changed keys without offering confirmation", async () => {
+                const confirm = vi.fn().mockResolvedValue(true);
+                const onChanged = vi.fn();
+                const save = vi.fn();
+                const session = ZSshUtils.buildSession(
+                    { ...profile, hostKey: "previous-key" },
+                    { confirm, onChanged, save },
+                );
+
+                expect(await verify(session)).toBe(false);
+                expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ changed: true }));
+                expect(confirm).not.toHaveBeenCalled();
+                expect(save).not.toHaveBeenCalled();
+                expect(session.ISshSession.hostKey).toBe("previous-key");
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it("reports save failures while keeping the accepted key trusted for the session", async () => {
+                const error = new Error("Could not save host key");
+                const onSaveError = vi.fn();
+                const session = ZSshUtils.buildSession(profile, {
+                    confirm: vi.fn().mockResolvedValue(true),
+                    save: vi.fn().mockRejectedValue(error),
+                    onSaveError,
+                });
+
+                expect(await verify(session)).toBe(true);
+                expect(onSaveError).toHaveBeenCalledWith(error);
+                expect(session.ISshSession.hostKey).toBe(key.toString("base64"));
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+            });
+
+            it("warns for insecure sessions without treating them as verified", async () => {
+                const confirm = vi.fn();
+                const onInsecure = vi.fn();
+                const session = ZSshUtils.buildSession({ ...profile, insecure: true }, { confirm, onInsecure });
+
+                expect(onInsecure).toHaveBeenCalledOnce();
+                expect(await verify(session)).toBe(true);
+                expect(confirm).not.toHaveBeenCalled();
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+        });
+
+        it("should preserve host key validation settings from the profile", () => {
+            const session = ZSshUtils.buildSession({
+                host: "example.com",
+                user: "testuser",
+                hostKey: "pinned-key",
+                insecure: false,
+            });
+            expect(session.ISshSession.hostKey).toBe("pinned-key");
+            expect(session.ISshSession.insecure).toBe(false);
+        });
+
         it("should preserve identityAgent when building a session from a profile", () => {
             const session = ZSshUtils.buildSession({
                 host: "example.com",
@@ -945,6 +1145,258 @@ describe("ZSshUtils", () => {
     });
 
     describe("buildSshConfig", () => {
+        describe("host key algorithm negotiation", () => {
+            const rsaAlgorithms = ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"];
+            let session: SshSession;
+
+            beforeEach(() => {
+                session = new SshSession({ hostname: "example.com", port: 2222, user: "testuser" });
+            });
+
+            const pinAlgorithm = (algorithm: string) => {
+                const name = Buffer.from(algorithm);
+                const length = Buffer.alloc(4);
+                length.writeUInt32BE(name.length);
+                session.ISshSession.hostKey = Buffer.concat([length, name]).toString("base64");
+            };
+
+            it.each([
+                { algorithm: "ssh-rsa", expected: rsaAlgorithms },
+                { algorithm: "ssh-ed25519", expected: ["ssh-ed25519"] },
+            ])("negotiates the pinned $algorithm key before verification", ({ algorithm, expected }) => {
+                pinAlgorithm(algorithm);
+                vi.mocked(SshKnownHosts.getHostKeyAlgorithms).mockReturnValue(["ecdsa-sha2-nistp256"]);
+                expect(ZSshUtils.buildSshConfig(session).algorithms?.serverHostKey).toEqual(expected);
+                expect(SshKnownHosts.getHostKeyAlgorithms).not.toHaveBeenCalled();
+            });
+
+            it("prefers trusted known_hosts algorithms and expands RSA signature algorithms", () => {
+                vi.mocked(SshKnownHosts.getHostKeyAlgorithms).mockReturnValue(["ssh-rsa", "unknown.+algorithm"]);
+                const algorithms = ZSshUtils.buildSshConfig(session).algorithms?.serverHostKey as unknown as {
+                    remove: RegExp;
+                    prepend: RegExp;
+                };
+                expect(SshKnownHosts.getHostKeyAlgorithms).toHaveBeenCalledWith("example.com", 2222);
+                for (const algorithm of [...rsaAlgorithms, "unknown.+algorithm"]) {
+                    expect(algorithms.remove.test(algorithm)).toBe(true);
+                    expect(algorithms.prepend.test(algorithm)).toBe(true);
+                }
+                expect(algorithms.prepend.test("ssh-ed25519")).toBe(false);
+                expect(algorithms.prepend.test("unknownXXalgorithm")).toBe(false);
+            });
+
+            it.each([undefined, "", "undefined"])("uses known_hosts when the pin is %s", (hostKey) => {
+                session.ISshSession.hostKey = hostKey;
+                vi.mocked(SshKnownHosts.getHostKeyAlgorithms).mockReturnValue(["ssh-rsa"]);
+                expect(ZSshUtils.buildSshConfig(session).algorithms?.serverHostKey).toBeDefined();
+            });
+
+            it("uses transport defaults when no algorithms are trusted", () => {
+                expect(ZSshUtils.buildSshConfig(session).algorithms).toBeUndefined();
+            });
+
+            it("does not consult known_hosts for an invalid profile pin", () => {
+                session.ISshSession.hostKey = "invalid";
+                expect(ZSshUtils.buildSshConfig(session).algorithms).toBeUndefined();
+                expect(SshKnownHosts.getHostKeyAlgorithms).not.toHaveBeenCalled();
+            });
+
+            it("uses transport defaults when verification is disabled", () => {
+                pinAlgorithm("ssh-rsa");
+                session.ISshSession.insecure = true;
+                expect(ZSshUtils.buildSshConfig(session).algorithms).toBeUndefined();
+                expect(SshKnownHosts.getHostKeyAlgorithms).not.toHaveBeenCalled();
+            });
+
+            it("fails before connecting when known_hosts cannot be read", () => {
+                vi.mocked(SshKnownHosts.getHostKeyAlgorithms).mockImplementation(() => {
+                    throw new Error("cannot read known_hosts");
+                });
+                expect(() => ZSshUtils.buildSshConfig(session)).toThrow("cannot read known_hosts");
+            });
+
+            it("preserves host key preferences when other algorithm overrides are supplied", () => {
+                pinAlgorithm("ssh-rsa");
+                const config = ZSshUtils.buildSshConfig(session, { algorithms: { cipher: ["aes128-ctr"] } });
+                expect(config.algorithms).toEqual({ serverHostKey: rsaAlgorithms, cipher: ["aes128-ctr"] });
+            });
+
+            it("preserves explicit caller host key algorithm overrides", () => {
+                pinAlgorithm("ssh-rsa");
+                const config = ZSshUtils.buildSshConfig(session, { algorithms: { serverHostKey: ["ssh-ed25519"] } });
+                expect(config.algorithms?.serverHostKey).toEqual(["ssh-ed25519"]);
+            });
+        });
+
+        describe("host key validation", () => {
+            const key = Buffer.from("server-public-key");
+            let session: SshSession;
+
+            beforeEach(() => {
+                session = new SshSession({ hostname: "example.com", port: 2222, user: "testuser" });
+                vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: "unknown" });
+            });
+
+            const verify = (config = ZSshUtils.buildSshConfig(session)) =>
+                new Promise<boolean>((resolve) => (config.hostVerifier as HostVerifier)(key, resolve));
+
+            it("rejects unknown keys without marking the server as verified", async () => {
+                expect(await verify()).toBe(false);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it("accepts keys pinned in the profile and clears trust for the next attempt", async () => {
+                session.ISshSession.hostKey = key.toString("base64");
+                expect(await verify()).toBe(true);
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+                ZSshUtils.buildSshConfig(session);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it("accepts matching known_hosts keys using the session host and port", async () => {
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                expect(await verify()).toBe(true);
+                expect(SshKnownHosts.verify).toHaveBeenCalledWith("example.com", key, 2222);
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+            });
+
+            it.each([{ host: "another.example.com" }, { port: 22 }])(
+                "rejects a conflicting endpoint %j",
+                (override) => {
+                    expect(() => ZSshUtils.buildSshConfig(session, override)).toThrow("target host and port");
+                },
+            );
+
+            it.each([
+                { host: "example.com", port: 2222 },
+                { host: undefined, port: undefined },
+            ])("uses the session endpoint for both negotiation and verification with %j", async (override) => {
+                const algorithms = vi.spyOn(SshKnownHosts, "getHostKeyAlgorithms").mockReturnValue([]);
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                const config = ZSshUtils.buildSshConfig(session, override);
+                expect(config).toMatchObject({ host: "example.com", port: 2222 });
+                expect(await verify(config)).toBe(true);
+                expect(algorithms).toHaveBeenCalledWith(config.host, config.port);
+                expect(SshKnownHosts.verify).toHaveBeenCalledWith(config.host, key, config.port);
+            });
+
+            it("rejects a mismatched profile pin even if known_hosts trusts the key", async () => {
+                session.ISshSession.hostKey = "different-key";
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                expect(await verify()).toBe(false);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it.each(["changed", "revoked"] as const)("rejects %s known_hosts keys", async (status) => {
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status });
+                expect(await verify()).toBe(false);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it("rejects revoked keys even when pinned", async () => {
+                session.ISshSession.hostKey = key.toString("base64");
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "revoked" });
+                expect(await verify()).toBe(false);
+            });
+
+            it("rejects known_hosts read errors", async () => {
+                vi.mocked(SshKnownHosts.verify).mockImplementation(() => {
+                    throw new Error("cannot read known_hosts");
+                });
+                expect(await verify()).toBe(false);
+            });
+
+            it("preserves the USS SDK session trust hook", async () => {
+                session.hostKeyVerifier = vi.fn().mockResolvedValue(true);
+                expect(await verify()).toBe(true);
+                expect(session.hostKeyVerifier).toHaveBeenCalledWith(
+                    expect.objectContaining({ key: key.toString("base64"), changed: false }),
+                );
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+            });
+
+            it("does not carry a delayed verification result into a newer connection attempt", async () => {
+                let accept!: (trusted: boolean) => void;
+                session.hostKeyVerifier = () =>
+                    new Promise<boolean>((resolve) => {
+                        accept = resolve;
+                    });
+                const result = verify();
+                ZSshUtils.buildSshConfig(session);
+                accept(true);
+                expect(await result).toBe(true);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it("does not count explicitly insecure connections as verified", async () => {
+                session.ISshSession.insecure = true;
+                expect(await verify()).toBe(true);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+
+            it.each([true, false])("retains the policy used for the key check (insecure=%s)", async (insecure) => {
+                session.ISshSession.insecure = insecure;
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                const decision = new DeferredPromise<boolean>();
+                const hostVerifier: HostVerifier = (_key, done) => {
+                    void decision.promise.then(done);
+                };
+                const config = ZSshUtils.buildSshConfig(session, { hostVerifier });
+                const result = verify(config);
+                session.ISshSession.insecure = !insecure;
+                decision.resolve(true);
+                expect(await result).toBe(true);
+                expect(ZSshUtils.isHostVerified(config)).toBe(!insecure);
+            });
+
+            it("keeps validation enabled with raw keys when config overrides are supplied", async () => {
+                const bypass = vi.fn().mockReturnValue(true);
+                const config = ZSshUtils.buildSshConfig(session, { hostHash: "sha256", hostVerifier: bypass });
+                expect(config.hostHash).toBeUndefined();
+                expect(await verify(config)).toBe(false);
+                expect(bypass).not.toHaveBeenCalled();
+            });
+
+            it.each([true, false])(
+                "applies the caller's fingerprint decision (%s) to a known host",
+                async (accepted) => {
+                    vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                    const hostVerifier = vi.fn().mockReturnValue(accepted);
+                    const config = ZSshUtils.buildSshConfig(session, { hostHash: "sha256", hostVerifier });
+
+                    expect(await verify(config)).toBe(accepted);
+                    expect(hostVerifier).toHaveBeenCalledWith(
+                        createHash("sha256").update(key).digest("hex"),
+                        expect.any(Function),
+                    );
+                    expect(ZSshUtils.isHostVerified(session)).toBe(accepted);
+                },
+            );
+
+            it("waits for a caller's raw-key verifier before marking a pinned host verified", async () => {
+                session.ISshSession.hostKey = key.toString("base64");
+                const decision = new DeferredPromise<boolean>();
+                const hostVerifier: HostVerifier = (rawKey, done) => {
+                    expect(rawKey).toEqual(key);
+                    void decision.promise.then(done);
+                };
+                const result = verify(ZSshUtils.buildSshConfig(session, { hostVerifier }));
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+                decision.resolve(true);
+                expect(await result).toBe(true);
+                expect(ZSshUtils.isHostVerified(session)).toBe(true);
+            });
+
+            it("rejects a trusted host when the caller's verifier throws", async () => {
+                vi.mocked(SshKnownHosts.verify).mockReturnValue({ status: "trusted" });
+                const hostVerifier = () => {
+                    throw new Error("verification failed");
+                };
+                expect(await verify(ZSshUtils.buildSshConfig(session, { hostVerifier }))).toBe(false);
+                expect(ZSshUtils.isHostVerified(session)).toBe(false);
+            });
+        });
+
         it("should build basic config without private key", () => {
             const session = new SshSession({
                 hostname: "example.com",

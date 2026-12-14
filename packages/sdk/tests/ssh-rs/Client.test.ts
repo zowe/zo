@@ -9,14 +9,25 @@
  *
  */
 
+import { DeferredPromise } from "@zowe/imperative";
+import { SshKnownHosts } from "@zowe/zos-uss-for-zowe-sdk";
 import { KeyPair, SSHClient, SshTransport } from "russh";
 import { Subject } from "rxjs";
+import type { ConnectConfig } from "ssh2";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Client } from "../../src/ssh-rs/Client";
 import { ClientChannel } from "../../src/ssh-rs/ClientChannel";
+import { ZSshUtils } from "../../src/ZSshUtils";
 
 vi.mock("russh", () => {
     return {
+        getSupportedKeyTypes: () => [
+            "ssh-rsa",
+            "rsa-sha2-256",
+            "rsa-sha2-512",
+            "ssh-ed25519",
+            "sk-ssh-ed25519@openssh.com",
+        ],
         SSHClient: {
             connect: vi.fn(),
         },
@@ -96,6 +107,7 @@ describe("Client", () => {
             debug: debugMock,
             readyTimeout: 15000,
             keepaliveInterval: 5000,
+            hostVerifier: (key) => key.equals(Buffer.from("server-key")),
         });
 
         await readyPromise;
@@ -109,10 +121,287 @@ describe("Client", () => {
         const mockKey = {
             algorithm: () => "ssh-ed25519",
             fingerprint: () => "SHA256:fingerprint_data",
+            bytes: () => Buffer.from("server-key"),
         };
         const result = await verifyCallback(mockKey as any);
         expect(result).toBe(true);
         expect(debugMock).toHaveBeenCalledWith("russh: server key ssh-ed25519 fingerprint=SHA256:fingerprint_data");
+    });
+
+    describe("host key algorithm negotiation", () => {
+        it("leaves native preferences unset when no override is provided", async () => {
+            const client = await createAndConnectClient();
+            expect(vi.mocked(SSHClient.connect).mock.calls[0][2]?.preferred).toBeUndefined();
+            client.end();
+        });
+
+        it("forwards pinned RSA algorithms in SHA-2 preference order", async () => {
+            const algorithms = ["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"];
+            const client = await createAndConnectClient({ algorithms: { serverHostKey: algorithms } });
+            expect(vi.mocked(SSHClient.connect).mock.calls[0][2]?.preferred?.key).toEqual(algorithms);
+            client.end();
+        });
+
+        it("negotiates a native-only host key from a pin or known_hosts preference", async () => {
+            const key = "sk-ssh-ed25519@openssh.com";
+            const match = /^sk-ssh-ed25519@openssh\.com$/;
+            for (const serverHostKey of [[key], { remove: match, prepend: match }]) {
+                const client = await createAndConnectClient({ algorithms: { serverHostKey } });
+                const keys = vi.mocked(SSHClient.connect).mock.lastCall?.[2]?.preferred?.key;
+                expect(keys?.[0]).toBe(key);
+                expect(keys).not.toContain("ecdsa-sha2-nistp256");
+                client.end();
+            }
+        });
+
+        it("moves known_hosts algorithms ahead of defaults and ignores unsupported matches", async () => {
+            const pattern = /^(?:rsa-sha2-512|rsa-sha2-256|ssh-rsa|unsupported-key)$/;
+            const client = await createAndConnectClient({
+                algorithms: { serverHostKey: { remove: pattern, prepend: pattern } },
+            });
+            const algorithms = vi.mocked(SSHClient.connect).mock.calls[0][2]?.preferred?.key;
+            expect(algorithms?.slice(0, 3)).toEqual(["rsa-sha2-512", "rsa-sha2-256", "ssh-rsa"]);
+            expect(algorithms).toContain("ssh-ed25519");
+            expect(algorithms).not.toContain("unsupported-key");
+            expect(new Set(algorithms).size).toBe(algorithms?.length);
+            client.end();
+        });
+    });
+
+    describe("connection cancellation", () => {
+        it.each(["TCP", "handshake"])("does not resume after closing during %s setup", async (stage) => {
+            const client = new Client();
+            const pending = new DeferredPromise<any>();
+            const started = new DeferredPromise<void>();
+            const operation = stage === "TCP" ? SshTransport.newSocket : SSHClient.connect;
+            vi.mocked(operation).mockImplementation(() => {
+                started.resolve();
+                return pending.promise;
+            });
+            const handshake = vi.fn();
+            const ready = vi.fn();
+            client.on("handshake", handshake);
+            client.on("ready", ready);
+            client.connect({ password: "pwd" });
+            await started.promise;
+
+            client.end();
+            pending.resolve(stage === "TCP" ? mockTransport : mockUnauthClient);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(handshake).not.toHaveBeenCalled();
+            expect(ready).not.toHaveBeenCalled();
+            expect(mockUnauthClient.authenticateWithPassword).not.toHaveBeenCalled();
+            if (stage === "TCP") {
+                expect(SSHClient.connect).not.toHaveBeenCalled();
+            } else {
+                expect(mockUnauthClient.disconnect).toHaveBeenCalledOnce();
+            }
+        });
+
+        it("disconnects without authenticating when a handshake listener closes the client", async () => {
+            const client = new Client();
+            client.on("handshake", () => client.end());
+            client.connect({ password: "pwd" });
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(mockUnauthClient.disconnect).toHaveBeenCalledOnce();
+            expect(mockUnauthClient.authenticateWithPassword).not.toHaveBeenCalled();
+        });
+
+        it("does not send a private key when parsing finishes after close", async () => {
+            const client = new Client();
+            const parsing = new DeferredPromise<void>();
+            const key = new DeferredPromise<KeyPair>();
+            vi.mocked(KeyPair.parse).mockImplementation(() => {
+                parsing.resolve();
+                return key.promise;
+            });
+            client.connect({ privateKey: "private-key" });
+            await parsing.promise;
+
+            client.end();
+            key.resolve({} as KeyPair);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(mockUnauthClient.disconnect).toHaveBeenCalledOnce();
+            expect(mockUnauthClient.authenticateWithKeyPair).not.toHaveBeenCalled();
+        });
+
+        it.each(["resolve", "reject"])("cleans up when authentication settles with %s after close", async (outcome) => {
+            const client = new Client();
+            const authenticating = new DeferredPromise<void>();
+            const authentication = new DeferredPromise<any>();
+            mockUnauthClient.authenticateWithPassword.mockImplementation(() => {
+                authenticating.resolve();
+                return authentication.promise;
+            });
+            const ready = vi.fn();
+            const close = vi.fn();
+            client.on("ready", ready);
+            client.on("close", close);
+            client.connect({ password: "pwd" });
+            await authenticating.promise;
+
+            mockUnauthClient.disconnect$.next();
+            if (outcome === "resolve") authentication.resolve(mockAuthClient);
+            else authentication.reject(new Error("Connection lost"));
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(mockUnauthClient.disconnect).toHaveBeenCalledOnce();
+            if (outcome === "resolve") expect(mockAuthClient.disconnect).toHaveBeenCalledOnce();
+            expect(ready).not.toHaveBeenCalled();
+            expect(close).toHaveBeenCalledOnce();
+        });
+    });
+
+    describe("host key validation before authentication", () => {
+        const rawKey = Buffer.from("server-key");
+        const key = {
+            algorithm: () => "ssh-ed25519",
+            fingerprint: () => "SHA256:fingerprint_data",
+            bytes: () => rawKey,
+        };
+
+        beforeEach(() => {
+            vi.mocked(SSHClient.connect).mockImplementation(async (_transport, verify) => {
+                if (!(await verify(key as any))) {
+                    throw new Error("Host key verification failed");
+                }
+                return mockUnauthClient;
+            });
+        });
+
+        it.each([
+            { name: "missing verifier", config: {} },
+            { name: "rejected key", config: { hostVerifier: () => false } },
+            { name: "asynchronously rejected key", config: { hostVerifier: (_key, cb) => cb(false) } },
+            {
+                name: "verifier error",
+                config: {
+                    hostVerifier: () => {
+                        throw new Error("verification error");
+                    },
+                },
+            },
+        ] satisfies { name: string; config: ConnectConfig }[])(
+            "rejects $name before sending credentials",
+            async ({ config }) => {
+                const client = new Client();
+                const error = new Promise<Error>((resolve) => client.once("error", resolve));
+                client.connect({ password: "pwd", ...config });
+                expect(await error).toBeInstanceOf(Error);
+                expect(mockUnauthClient.authenticateWithPassword).not.toHaveBeenCalled();
+                expect(mockUnauthClient.authenticateWithKeyPair).not.toHaveBeenCalled();
+                expect(mockUnauthClient.authenticateWithAgent).not.toHaveBeenCalled();
+            },
+        );
+
+        it("waits for asynchronous validation before sending a password", async () => {
+            let accept!: (valid: boolean) => void;
+            const client = new Client();
+            const ready = new Promise<void>((resolve) => client.once("ready", resolve));
+            const checking = new Promise<void>((resolve) => {
+                client.connect({
+                    password: "pwd",
+                    hostVerifier: (presented, callback) => {
+                        expect(presented).toEqual(rawKey);
+                        accept = callback;
+                        resolve();
+                    },
+                });
+            });
+            mockUnauthClient.authenticateWithPassword.mockResolvedValue(mockAuthClient);
+            await checking;
+            expect(mockUnauthClient.authenticateWithPassword).not.toHaveBeenCalled();
+            accept(true);
+            await ready;
+            expect(mockUnauthClient.authenticateWithPassword).toHaveBeenCalledWith("root", "pwd");
+            client.end();
+        });
+
+        it("supports synchronous fingerprint verifiers", async () => {
+            const { createHash } = await import("node:crypto");
+            const verifier = vi.fn().mockReturnValue(true);
+            const client = await createAndConnectClient({ hostHash: "sha256", hostVerifier: verifier });
+            expect(verifier).toHaveBeenCalledWith(
+                createHash("sha256").update(rawKey).digest("hex"),
+                expect.any(Function),
+            );
+            client.end();
+        });
+
+        it("cancels pending verification on close and ignores late approval", async () => {
+            const client = new Client();
+            const checking = new DeferredPromise<void>();
+            const verification = vi.fn();
+            const handshake = vi.fn();
+            const ready = vi.fn();
+            const close = vi.fn();
+            let approve!: (valid: boolean) => void;
+            vi.mocked(SSHClient.connect).mockImplementation(async (_transport, verify) => {
+                const trusted = await verify(key as any);
+                verification(trusted);
+                if (!trusted) throw new Error("Host key verification failed");
+                return mockUnauthClient;
+            });
+            client.on("handshake", handshake);
+            client.on("ready", ready);
+            client.on("close", close);
+            client.connect({
+                password: "pwd",
+                privateKey: "private-key",
+                agent: "/tmp/agent.sock",
+                hostVerifier: (_key, callback) => {
+                    approve = callback;
+                    checking.resolve();
+                },
+            });
+            await checking.promise;
+
+            client.end();
+            client.removeAllListeners("error");
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(verification).toHaveBeenCalledWith(false);
+
+            approve(true);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+            expect(verification).toHaveBeenCalledExactlyOnceWith(false);
+            expect(mockUnauthClient.authenticateWithPassword).not.toHaveBeenCalled();
+            expect(mockUnauthClient.authenticateWithKeyPair).not.toHaveBeenCalled();
+            expect(mockUnauthClient.authenticateWithAgent).not.toHaveBeenCalled();
+            expect(handshake).not.toHaveBeenCalled();
+            expect(ready).not.toHaveBeenCalled();
+            expect(close).toHaveBeenCalledOnce();
+        });
+
+        it("discards an SDK pin approval when the native client closes independently", async () => {
+            vi.spyOn(SshKnownHosts, "getHostKeyAlgorithms").mockReturnValue([]);
+            vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: "unknown" });
+            const checking = new DeferredPromise<void>();
+            const approval = new DeferredPromise<boolean>();
+            const save = vi.fn();
+            const session = ZSshUtils.buildSession(
+                { host: "example.com", password: "pwd" },
+                {
+                    confirm: () => {
+                        checking.resolve();
+                        return approval.promise;
+                    },
+                    save,
+                },
+            );
+            const client = new Client();
+            client.connect(ZSshUtils.buildSshConfig(session, {}, new AbortController().signal));
+            await checking.promise;
+            client.end();
+            approval.resolve(true);
+            await new Promise<void>((resolve) => setImmediate(resolve));
+
+            expect(save).not.toHaveBeenCalled();
+            expect(session.ISshSession.hostKey).toBeUndefined();
+            expect(ZSshUtils.isHostVerified(session)).toBe(false);
+        });
     });
 
     it("should connect using privateKey successfully (string and buffer, with passphrase)", async () => {
@@ -201,7 +490,52 @@ describe("Client", () => {
 
         const err = await errorPromise;
         expect(err.message).toContain("Password authentication failed. Remaining methods: keyboard-interactive");
+        expect(err.level).toBe("client-authentication");
         expect(mockUnauthClient.disconnect).toHaveBeenCalled();
+    });
+
+    it("emits handshake before reporting a local authentication rejection", async () => {
+        const client = new Client();
+        const events: string[] = [];
+        client.on("handshake", () => events.push("handshake"));
+        mockUnauthClient.authenticateWithKeyPair.mockResolvedValue({ remainingMethods: ["password"] });
+        vi.mocked(KeyPair.parse).mockResolvedValue({} as any);
+        const error = new Promise<Error & { level?: string }>((resolve) => {
+            client.on("error", (err) => {
+                events.push("error");
+                resolve(err);
+            });
+        });
+        client.connect({ privateKey: "private-key" });
+
+        expect(await error).toMatchObject({ level: "client-authentication" });
+        expect(events).toEqual(["handshake", "error"]);
+    });
+
+    it("does not emit handshake or classify peer errors when key exchange fails", async () => {
+        const client = new Client();
+        const handshake = vi.fn();
+        client.on("handshake", handshake);
+        const peerError = new Error("All configured authentication methods failed");
+        vi.mocked(SSHClient.connect).mockRejectedValue(peerError);
+        const error = new Promise<Error>((resolve) => client.once("error", resolve));
+        client.connect({ privateKey: "private-key" });
+
+        expect(await error).toBe(peerError);
+        expect(handshake).not.toHaveBeenCalled();
+        expect(peerError).not.toHaveProperty("level");
+        expect(mockUnauthClient.authenticateWithKeyPair).not.toHaveBeenCalled();
+    });
+
+    it("does not classify an unstructured disconnect during authentication", async () => {
+        const client = new Client();
+        const peerError = new Error("Authentication failed");
+        mockUnauthClient.authenticateWithPassword.mockRejectedValue(peerError);
+        const error = new Promise<Error>((resolve) => client.once("error", resolve));
+        client.connect({ password: "pwd" });
+
+        expect(await error).toBe(peerError);
+        expect(peerError).not.toHaveProperty("level");
     });
 
     it("should handle missing authentication credentials", async () => {

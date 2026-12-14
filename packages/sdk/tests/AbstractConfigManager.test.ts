@@ -17,16 +17,17 @@ import {
     type IProfileTypeConfiguration,
     type ProfileInfo,
 } from "@zowe/imperative";
-import type { ISshSession } from "@zowe/zos-uss-for-zowe-sdk";
+import { type ISshSession, SshKnownHosts } from "@zowe/zos-uss-for-zowe-sdk";
 import { ZoweVsCodeExtension } from "@zowe/zowe-explorer-api";
 import { type Config, NodeSSH } from "node-ssh";
-import type { ConnectConfig } from "ssh2";
+import { Client, type ConnectConfig, type HostVerifier, utils as sshUtils } from "ssh2";
 import type { MockInstance } from "vitest";
 import type { IDisposable, ProgressCallback } from "../lib";
 import { AbstractConfigManager } from "../src/AbstractConfigManager";
 import { ConfigFileUtils } from "../src/ConfigFileUtils";
 import { type inputBoxOpts, MESSAGE_TYPE, type qpItem, type qpOpts } from "../src/doc";
 import { type ISshConfigExt, SshConfigUtils } from "../src/SshConfigUtils";
+import { SshAuthenticationError } from "../src/SshErrors";
 import { migratedSshConfigs, migratedSshConfigsValidation, sshProfiles } from "./fixtures/sshConfigs.fixture";
 
 vi.mock("path", async (importOriginal) => {
@@ -37,7 +38,10 @@ vi.mock("path", async (importOriginal) => {
     };
 });
 
-vi.mock("ssh2");
+vi.mock("ssh2", async (importOriginal) => ({
+    ...(await import("../__mocks__/ssh2")),
+    utils: (await importOriginal<typeof import("ssh2")>()).utils,
+}));
 vi.mock("node:fs", () => ({
     readFileSync: vi.fn(() => "mocked file content"),
 }));
@@ -88,6 +92,7 @@ export class TestAbstractConfigManager extends AbstractConfigManager {
 }
 
 describe("AbstractConfigManager", async () => {
+    const authenticationFailure = new SshAuthenticationError(new Error("All configured authentication methods failed"));
     let profCache: ProfileInfo;
     let testManager: TestAbstractConfigManager;
     beforeAll(async () => {
@@ -158,6 +163,100 @@ describe("AbstractConfigManager", async () => {
                 describe("profile validation", () => {
                     const mockSelection = { description: "lpar1.com", label: "sshKey" };
 
+                    it.each([
+                        { verify: false, handshake: false, level: undefined, recover: false },
+                        { verify: false, handshake: true, level: "client-authentication", recover: false },
+                        { verify: true, handshake: false, level: "client-authentication", recover: false },
+                        { verify: true, handshake: true, level: undefined, recover: false },
+                        { verify: true, handshake: true, level: "client-authentication", recover: true },
+                    ])(
+                        "gates credential recovery on transport state %o",
+                        async ({ verify, handshake, level, recover }) => {
+                            testManager.showCustomMenu.mockResolvedValue(mockSelection);
+                            vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: "trusted" });
+                            const invalidKey = vi
+                                .spyOn(testManager as any, "handleInvalidPrivateKey")
+                                .mockResolvedValue(true);
+                            const connect = vi
+                                .spyOn(NodeSSH.prototype, "connect")
+                                .mockImplementation(async function (config) {
+                                    this.connection = new Client();
+                                    await Promise.resolve();
+                                    if (verify) {
+                                        await new Promise<boolean>((resolve) =>
+                                            (config.hostVerifier as HostVerifier)(Buffer.from("server-key"), resolve),
+                                        );
+                                    }
+                                    if (handshake) this.connection.emit("handshake");
+                                    throw Object.assign(new Error("All configured authentication methods failed"), {
+                                        level,
+                                    });
+                                });
+
+                            expect(await testManager.promptForProfile()).toBeUndefined();
+                            expect(connect).toHaveBeenCalledOnce();
+                            expect(invalidKey).toHaveBeenCalledTimes(recover ? 1 : 0);
+                            expect(testManager.showInputBox).toHaveBeenCalledTimes(recover ? 1 : 0);
+                        },
+                    );
+
+                    it.each([
+                        { known: "unknown", presented: "pinned", insecure: false, accepted: true, prompt: false },
+                        { known: "trusted", presented: "different", insecure: false, accepted: false, prompt: false },
+                        { known: "changed", presented: "different", insecure: false, accepted: false, prompt: true },
+                        { known: "unknown", presented: "different", insecure: true, accepted: true, prompt: false },
+                    ] as const)(
+                        "uses the existing profile's trust settings for $presented/$known, insecure=$insecure",
+                        async ({ known, presented, insecure, accepted, prompt }) => {
+                            const profile = {
+                                ...sshProfiles[1],
+                                profile: {
+                                    ...sshProfiles[1].profile,
+                                    password: prompt ? undefined : sshProfiles[1].profile.password,
+                                    hostKey: Buffer.from("pinned").toString("base64"),
+                                    insecure,
+                                },
+                            };
+                            vi.spyOn(testManager as any, "fetchAllSshProfiles")
+                                .mockReset()
+                                .mockReturnValue([profile]);
+                            testManager.showCustomMenu.mockResolvedValue({
+                                label: profile.name,
+                                description: profile.profile.host,
+                            });
+                            vi.spyOn(SshKnownHosts, "verify").mockReturnValue({ status: known });
+                            testManager.showInputBox.mockResolvedValue("password");
+                            const dispose = vi.fn();
+                            vi.spyOn(testManager, "showStatusBar").mockReturnValue({ dispose });
+                            const connect = vi
+                                .spyOn(NodeSSH.prototype, "connect")
+                                .mockImplementation(async function (config) {
+                                    const trusted = await new Promise<boolean>((resolve) =>
+                                        (config.hostVerifier as HostVerifier)(Buffer.from(presented), resolve),
+                                    );
+                                    if (!trusted) throw new Error("Host key rejected");
+                                    return this;
+                                });
+                            vi.spyOn(NodeSSH.prototype, "isConnected").mockReturnValue(true);
+                            const exec = vi
+                                .spyOn(NodeSSH.prototype, "execCommand")
+                                .mockResolvedValue({ stdout: "", stderr: "", code: 0, signal: null });
+
+                            const result = await testManager.promptForProfile(undefined, { setExistingProfile: false });
+                            expect(result?.name).toBe(accepted ? profile.name : undefined);
+                            expect(exec).toHaveBeenCalledTimes(accepted ? 1 : 0);
+                            expect(connect).toHaveBeenCalledOnce();
+                            expect(dispose).toHaveBeenCalledOnce();
+                            expect(testManager.showInputBox).toHaveBeenCalledTimes(prompt ? 1 : 0);
+                            if (!accepted) {
+                                expect(testManager.showMessage).toHaveBeenCalledExactlyOnceWith(
+                                    expect.stringMatching(/lpar2\.com:22.*hostKey.*known_hosts/),
+                                    MESSAGE_TYPE.ERROR,
+                                );
+                            }
+                        },
+                    );
+
                     it("should set profile when validation passes with empty config", async () => {
                         vi.spyOn(testManager, "showCustomMenu").mockResolvedValueOnce(mockSelection);
                         const validateSpy = vi.spyOn(testManager as any, "validateConfig").mockReturnValue({});
@@ -167,6 +266,23 @@ describe("AbstractConfigManager", async () => {
 
                         expect(validateSpy).toHaveBeenCalled();
                         expect(setProfileSpy).toHaveBeenCalledWith({}, "sshKey");
+                    });
+
+                    it("ends setup when the server and client cannot negotiate a host key algorithm", async () => {
+                        testManager.showCustomMenu.mockResolvedValue(mockSelection);
+                        const connect = vi.spyOn(NodeSSH.prototype, "connect").mockRejectedValue(
+                            Object.assign(new Error("Handshake failed: no matching host key format"), {
+                                level: "handshake",
+                            }),
+                        );
+
+                        expect(await testManager.promptForProfile()).toBeUndefined();
+                        expect(connect).toHaveBeenCalledOnce();
+                        expect(testManager.showInputBox).not.toHaveBeenCalled();
+                        expect(testManager.showMessage).toHaveBeenCalledExactlyOnceWith(
+                            expect.stringContaining("No compatible server host key algorithm"),
+                            MESSAGE_TYPE.ERROR,
+                        );
                     });
 
                     it("should set profile when validation returns modified config", async () => {
@@ -1038,7 +1154,7 @@ describe("AbstractConfigManager", async () => {
         it("should try the agent before the key without invalidating the key on agent failure", async () => {
             const attemptSpy = vi
                 .spyOn(testManager as any, "attemptConnection")
-                .mockRejectedValueOnce(new Error("All configured authentication methods failed"))
+                .mockRejectedValueOnce(authenticationFailure)
                 .mockResolvedValueOnce(undefined);
             const invalidKeySpy = vi.spyOn(testManager as any, "handleInvalidPrivateKey");
             const config = {
@@ -1078,8 +1194,8 @@ describe("AbstractConfigManager", async () => {
         it("should fall back from agent to key to saved password and clear the failed methods", async () => {
             const attemptSpy = vi
                 .spyOn(testManager as any, "attemptConnection")
-                .mockRejectedValueOnce(new Error("All configured authentication methods failed"))
-                .mockRejectedValueOnce(new Error("All configured authentication methods failed"))
+                .mockRejectedValueOnce(authenticationFailure)
+                .mockRejectedValueOnce(authenticationFailure)
                 .mockResolvedValueOnce(undefined);
             const invalidKeySpy = vi.spyOn(testManager as any, "handleInvalidPrivateKey").mockResolvedValue(true);
             const config = {
@@ -1238,7 +1354,7 @@ describe("AbstractConfigManager", async () => {
             vi.spyOn(testManager, "showInputBox").mockResolvedValueOnce("goodPass");
             const attemptSpy = vi
                 .spyOn(testManager as any, "attemptConnection")
-                .mockRejectedValueOnce(new Error("All configured authentication methods failed"))
+                .mockRejectedValueOnce(authenticationFailure)
                 .mockRejectedValueOnce(new Error("but no passphrase given"))
                 .mockResolvedValueOnce(undefined);
             const config = {
@@ -1332,9 +1448,7 @@ describe("AbstractConfigManager", async () => {
         });
 
         it("should handle All configured authentication methods failed with password prompt", async () => {
-            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(
-                "All configured authentication methods failed",
-            );
+            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(authenticationFailure);
             vi.spyOn(testManager as any, "promptForPassword").mockResolvedValue({ password: "pass123" });
 
             expect(
@@ -1381,9 +1495,7 @@ describe("AbstractConfigManager", async () => {
             expect(getTeamConfigMock).toHaveBeenCalledTimes(1);
         });
         it("should return undefined for privateKey with no password if 'All configured authentication methods failed'", async () => {
-            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(
-                new Error("All configured authentication methods failed"),
-            );
+            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(authenticationFailure);
             vi.spyOn(ConfigFileUtils.getInstance(), "commentOutProperty").mockReturnValueOnce(undefined);
             // Skip past autoStore = false check to validate logic below it
             const getTeamConfigMock = vi
@@ -1457,7 +1569,7 @@ describe("AbstractConfigManager", async () => {
 
         it("should call promptForPassword when password missing and askForPassword is true", async () => {
             vi.spyOn(testManager as any, "attemptConnection").mockImplementation(() => {
-                throw new Error("All configured authentication methods failed");
+                throw authenticationFailure;
             });
             vi.spyOn(testManager as any, "promptForPassword").mockResolvedValue({ password: "pw123" });
 
@@ -1478,7 +1590,7 @@ describe("AbstractConfigManager", async () => {
         });
         it("should call promptForPassword when password missing and askForPassword is false", async () => {
             vi.spyOn(testManager as any, "attemptConnection").mockImplementation(() => {
-                throw new Error("All configured authentication methods failed");
+                throw authenticationFailure;
             });
 
             const result = await (testManager as any).validateConfig(
@@ -1499,7 +1611,7 @@ describe("AbstractConfigManager", async () => {
         it("should return a key-removal patch when falling back to the saved password", async () => {
             const attemptConnectionSpy = vi
                 .spyOn(testManager as any, "attemptConnection")
-                .mockRejectedValueOnce(new Error("All configured authentication methods failed"))
+                .mockRejectedValueOnce(authenticationFailure)
                 .mockResolvedValueOnce(true);
             const handleInvalidPrivateKeySpy = vi
                 .spyOn(testManager as any, "handleInvalidPrivateKey")
@@ -1525,6 +1637,36 @@ describe("AbstractConfigManager", async () => {
         });
     });
     describe("attemptConnection", async () => {
+        it.each([true, false])(
+            "checks the local key before prompting for a passphrase (encrypted=%s)",
+            async (encrypted) => {
+                const key = sshUtils.generateKeyPairSync(
+                    "ed25519",
+                    encrypted ? { cipher: "aes256-ctr", passphrase: "key-passphrase" } : {},
+                );
+                vi.mocked(readFileSync).mockReturnValue(key.private);
+                const connect = vi
+                    .spyOn(NodeSSH.prototype, "connect")
+                    .mockRejectedValueOnce(new Error("Cannot parse privateKey: encrypted key but no passphrase given"))
+                    .mockResolvedValue(undefined);
+                vi.spyOn(NodeSSH.prototype, "isConnected").mockReturnValue(true);
+                vi.spyOn(NodeSSH.prototype, "execCommand").mockResolvedValue({
+                    code: 0,
+                    signal: null,
+                    stdout: "",
+                    stderr: "",
+                });
+                testManager.showCustomMenu.mockResolvedValue({ description: "lpar1.com", label: "sshKey" });
+                testManager.showInputBox.mockResolvedValue("key-passphrase");
+                vi.spyOn(testManager as any, "setProfile").mockResolvedValue(undefined);
+
+                const result = await testManager.promptForProfile();
+                expect(testManager.showInputBox).toHaveBeenCalledTimes(encrypted ? 1 : 0);
+                expect(connect).toHaveBeenCalledTimes(encrypted ? 2 : 1);
+                expect(result?.profile.keyPassphrase).toBe(encrypted ? "key-passphrase" : undefined);
+            },
+        );
+
         it("should attempt connection and have a truthy result", async () => {
             const connectMock = vi.spyOn(NodeSSH.prototype, "connect").mockResolvedValueOnce(undefined);
             const isConnectedMock = vi.spyOn(NodeSSH.prototype, "isConnected").mockReturnValueOnce(true);
@@ -1534,6 +1676,7 @@ describe("AbstractConfigManager", async () => {
             await expect(
                 (testManager as any).attemptConnection({
                     name: "testProf",
+                    hostname: "example.com",
                     privateKey: "/path/to/id_rsa",
                     port: 22,
                     user: "user1",
@@ -1558,6 +1701,7 @@ describe("AbstractConfigManager", async () => {
             await expect(
                 (testManager as any).attemptConnection({
                     name: "testProf",
+                    hostname: "example.com",
                     privateKey: "/path/to/id_rsa",
                     port: 22,
                     user: "user1",
@@ -1578,6 +1722,7 @@ describe("AbstractConfigManager", async () => {
             await expect(
                 (testManager as any).attemptConnection({
                     name: "testProf",
+                    hostname: "example.com",
                     privateKey: "/path/to/id_rsa",
                     port: 22,
                     user: "user1",
@@ -1780,7 +1925,9 @@ describe("AbstractConfigManager", async () => {
 
         it("retries up to 3 times and shows error messages on failure", async () => {
             testManager.showInputBox = vi.fn().mockResolvedValue("wrongpass");
-            (testManager as any).attemptConnection = vi.fn().mockRejectedValue(new Error("Auth Failed"));
+            (testManager as any).attemptConnection = vi
+                .fn()
+                .mockRejectedValue(new SshAuthenticationError(new Error("Auth Failed")));
             testManager.showMessage = vi.fn();
 
             const result = await (testManager as any).promptForPassword({ user: "user1", hostname: "host" }, {});
@@ -2574,7 +2721,7 @@ describe("AbstractConfigManager", async () => {
             };
 
             await expect((testManager as any).attemptConnection(config)).rejects.toThrow(
-                "Failed to connect to SSH: All configured authentication methods failed",
+                "SSH connection closed during profile validation",
             );
 
             connectMock.mockRestore();
@@ -2583,9 +2730,7 @@ describe("AbstractConfigManager", async () => {
         });
 
         it("should return undefined in validateConfig if handleInvalidPrivateKey returns false", async () => {
-            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(
-                new Error("All configured authentication methods failed"),
-            );
+            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(authenticationFailure);
             vi.spyOn(testManager as any, "handleInvalidPrivateKey").mockResolvedValue(false);
 
             const config = {
@@ -2618,9 +2763,7 @@ describe("AbstractConfigManager", async () => {
         });
 
         it("should return undefined in validateConfig during password prompt if handleInvalidPrivateKey returns false", async () => {
-            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(
-                new Error("All configured authentication methods failed"),
-            );
+            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(authenticationFailure);
             vi.spyOn(testManager as any, "promptForPassword").mockResolvedValue({ password: "pwd" });
             vi.spyOn(testManager as any, "handleInvalidPrivateKey").mockResolvedValue(false);
 
@@ -2637,9 +2780,7 @@ describe("AbstractConfigManager", async () => {
         });
 
         it("should comment out key and return modified config if password auth succeeds and handleInvalidPrivateKey returns true", async () => {
-            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(
-                new Error("All configured authentication methods failed"),
-            );
+            vi.spyOn(testManager as any, "attemptConnection").mockRejectedValue(authenticationFailure);
             const mockPasswordConfig = { password: "pwd" };
             vi.spyOn(testManager as any, "promptForPassword").mockResolvedValue(mockPasswordConfig);
             vi.spyOn(testManager as any, "handleInvalidPrivateKey").mockResolvedValue(true);

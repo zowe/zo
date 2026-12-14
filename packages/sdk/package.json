@@ -1,6 +1,6 @@
 {
   "name": "@zowe/zowex-for-zowe-sdk",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "main": "lib/index.js",
   "scripts": {
     "generate-constants": "tsx generateConstants.ts",
@@ -54,6 +54,6 @@
   },
   "peerDependencies": {
     "@zowe/imperative": "^8.39.0",
-    "@zowe/zos-uss-for-zowe-sdk": "^8.42.0"
+    "@zowe/zos-uss-for-zowe-sdk": "^8.44.0"
   }
 }

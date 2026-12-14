@@ -28,6 +28,7 @@ import {
 } from "@zowe/imperative";
 import { type ISshSession, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
 import { NodeSSH, type Config as NodeSSHConfig } from "node-ssh";
+import { utils as sshUtils } from "ssh2";
 import { ConfigFileUtils } from "./ConfigFileUtils";
 import {
     type IDisposable,
@@ -40,6 +41,8 @@ import {
     type qpOpts,
 } from "./doc";
 import { type ISshConfigExt, SshConfigUtils } from "./SshConfigUtils";
+import { SshAuthenticationError } from "./SshErrors";
+import { hostVerification, SshConnectionError, SshHostKeyError } from "./ssh-rs/hostVerifier";
 import { ZSshUtils } from "./ZSshUtils";
 
 export abstract class AbstractConfigManager {
@@ -68,15 +71,30 @@ export abstract class AbstractConfigManager {
         profileName?: string,
         options?: PromptForProfileOptions,
     ): Promise<IProfileLoaded | undefined> {
+        this.validationResult = undefined;
+        if (profileName) {
+            return { profile: this.getMergedAttrs(profileName), message: "", failNotFound: false, type: "ssh" };
+        }
+        try {
+            return await this.selectProfile(options);
+        } catch (error) {
+            if (!(error instanceof SshConnectionError)) throw error;
+            this.showMessage(error.message, MESSAGE_TYPE.ERROR);
+            return undefined;
+        }
+    }
+
+    private validationStatus(): Disposable {
+        const statusBar = this.showStatusBar();
+        return { [Symbol.dispose]: () => statusBar?.dispose() };
+    }
+
+    private async selectProfile(options?: PromptForProfileOptions): Promise<IProfileLoaded | undefined> {
         const {
             setExistingProfile = true,
             prioritizeProjectLevelConfig = true,
             disableCreateNewProfile = false,
         } = options ?? {};
-        this.validationResult = undefined;
-        if (profileName) {
-            return { profile: this.getMergedAttrs(profileName), message: "", failNotFound: false, type: "ssh" };
-        }
 
         this.sshProfiles = this.fetchAllSshProfiles().filter(({ name, profile }) => name && profile?.host);
 
@@ -157,9 +175,9 @@ export abstract class AbstractConfigManager {
 
         // If an existing team config profile was selected
         if (!this.selectedProfile) {
-            const statusBar = this.showStatusBar();
             const foundProfile = this.sshProfiles.find(({ name }) => name === result.label);
             if (foundProfile) {
+                using _status = this.validationStatus();
                 const validConfig = await this.validateConfig({
                     name: foundProfile.name,
                     hostname: foundProfile?.profile?.host,
@@ -169,10 +187,11 @@ export abstract class AbstractConfigManager {
                     user: foundProfile?.profile?.user,
                     password: foundProfile?.profile?.password,
                     identityAgent: foundProfile?.profile?.identityAgent,
+                    hostKey: foundProfile.profile.hostKey,
+                    insecure: foundProfile.profile.insecure,
                 });
 
                 if (validConfig === undefined) {
-                    statusBar?.dispose();
                     return;
                 }
 
@@ -183,7 +202,6 @@ export abstract class AbstractConfigManager {
                     }
                     await this.setProfile(validConfig, foundProfile.name);
                 }
-                statusBar?.dispose();
                 return { ...foundProfile, profile: { ...foundProfile.profile, ...validConfig } };
             }
         }
@@ -204,19 +222,17 @@ export abstract class AbstractConfigManager {
             this.validationResult === undefined &&
             (this.selectedProfile.identityAgent || this.selectedProfile.privateKey)
         ) {
-            const statusBar = this.showStatusBar();
+            using _status = this.validationStatus();
             this.validationResult = await this.validateConfig({ ...this.selectedProfile }, false);
-            statusBar?.dispose();
         }
 
         if (this.validationResult === undefined) {
-            const statusBar = this.showStatusBar();
+            using _status = this.validationStatus();
             await this.validateFoundPrivateKeys();
-            statusBar?.dispose();
         }
 
         if (this.validationResult === undefined) {
-            const statusBar = this.showStatusBar();
+            using _status = this.validationStatus();
             this.validationResult = await this.validateConfig({
                 ...this.selectedProfile,
                 identityAgent: undefined,
@@ -229,7 +245,6 @@ export abstract class AbstractConfigManager {
                     this.validationResult.keyPassphrase =
                         undefined;
             }
-            statusBar?.dispose();
         }
 
         if (this.validationResult && Object.keys(this.validationResult).length >= 1) {
@@ -445,6 +460,7 @@ export abstract class AbstractConfigManager {
                 await this.attemptConnection(authConfig);
                 return configModifications;
             } catch (err) {
+                if (err instanceof SshConnectionError) throw err;
                 Logger.getAppLogger().warn(`[AbstractConfigManager] SSH ${authType} authentication attempt failed.`);
                 const errorMessage = `${err}`;
                 if (errorMessage.includes("Invalid username")) {
@@ -456,7 +472,8 @@ export abstract class AbstractConfigManager {
                     try {
                         await this.attemptConnection({ ...authConfig, user });
                         return { ...configModifications, user };
-                    } catch {
+                    } catch (error) {
+                        if (error instanceof SshConnectionError) throw error;
                         Logger.getAppLogger().debug(
                             `[AbstractConfigManager] SSH ${authType} authentication retry failed after changing username.`,
                         );
@@ -479,6 +496,7 @@ export abstract class AbstractConfigManager {
                             await this.attemptConnection({ ...authConfig, keyPassphrase });
                             return { ...configModifications, privateKey: newConfig.privateKey, keyPassphrase };
                         } catch (error) {
+                            if (error instanceof SshConnectionError) throw error;
                             Logger.getAppLogger().debug(
                                 `[AbstractConfigManager] SSH privateKey authentication retry failed (${attempts + 1}/3).`,
                             );
@@ -493,7 +511,7 @@ export abstract class AbstractConfigManager {
                     return undefined;
                 }
 
-                if (errorMessage.includes("All configured authentication methods failed")) {
+                if (err instanceof SshAuthenticationError) {
                     if (authType === "agent") configModifications.identityAgent = undefined;
                     if (authType === "privateKey") {
                         if (!(await this.handleInvalidPrivateKey(newConfig))) return undefined;
@@ -531,10 +549,40 @@ export abstract class AbstractConfigManager {
                 readyTimeout: config.handshakeTimeout || this.getClientSetting("handshakeTimeout") || 30000,
             });
 
-            // Attempt connection
-            await ssh.connect(connectionConfig as NodeSSHConfig);
+            if (typeof connectionConfig.username !== "string") throw new Error("Invalid username");
+            let handshakeComplete = false;
+            try {
+                const connecting = ssh.connect(connectionConfig as NodeSSHConfig);
+                ssh.connection?.once("handshake", () => {
+                    handshakeComplete = true;
+                });
+                await connecting;
+            } catch (error) {
+                // ssh2 can reject the pinned algorithm before it receives a key to verify.
+                if (error?.level === "handshake" && error.message === "Handshake failed: no matching host key format") {
+                    throw new SshHostKeyError(config, error, "No compatible server host key algorithm");
+                }
+                if (hostVerification.get(connectionConfig)?.status === "rejected") {
+                    throw new SshHostKeyError(config, error);
+                }
+                if (
+                    handshakeComplete &&
+                    ZSshUtils.isHostVerified(connectionConfig) &&
+                    error?.level === "client-authentication"
+                ) {
+                    throw new SshAuthenticationError(error);
+                }
+                // ssh2 reports local key parsing failures before opening a socket. Confirm the
+                // cause against the configured key before offering passphrase or key recovery.
+                if (connectionConfig.privateKey && error.message?.startsWith("Cannot parse privateKey: ")) {
+                    const parsed = sshUtils.parseKey(connectionConfig.privateKey, connectionConfig.passphrase);
+                    if (parsed instanceof Error)
+                        throw new Error(`Cannot parse privateKey: ${parsed.message}`, { cause: parsed });
+                }
+                throw new SshConnectionError(error.message, { cause: error });
+            }
             if (!ssh.isConnected()) {
-                throw new Error("Failed to connect to SSH: All configured authentication methods failed");
+                throw new SshConnectionError("SSH connection closed during profile validation");
             }
             // Test the connection by executing a simple command
             const result = await ssh.execCommand("exit");
@@ -570,6 +618,7 @@ export abstract class AbstractConfigManager {
                 });
                 return { password: testPassword };
             } catch (error) {
+                if (error instanceof SshConnectionError) throw error;
                 Logger.getAppLogger().debug(
                     `[AbstractConfigManager] SSH password authentication attempt failed (${attempts + 1}/3).`,
                 );
@@ -577,6 +626,7 @@ export abstract class AbstractConfigManager {
                     this.showMessage("Password Expired on Target System", MESSAGE_TYPE.ERROR);
                     return undefined;
                 }
+                if (!(error instanceof SshAuthenticationError)) throw error;
                 this.showMessage(`Password Authentication Failed (${attempts + 1}/3)`, MESSAGE_TYPE.ERROR);
             }
         }

@@ -1306,6 +1306,140 @@ void zds_tests()
             .ToContain("Failed to allocate data set '" + dsname + "(NOEXIST)' for deletion (errno=91)");
       });
 
+      it("should delete a member with the library allocated shared", [&]() -> void
+      {
+        ZDS zds = {0};
+        std::string dsname = get_random_ds(3);
+        created_dsns.push_back(dsname);
+        create_pds(&zds, dsname);
+        write_to_dsn(dsname + "(DEL1)", "delete me");
+        write_to_dsn(dsname + "(KEEP1)", "keep me");
+
+        int rc = zds_delete_member_shared(&zds, dsname + "(DEL1)");
+        ExpectWithContext(rc, zds.diag.e_msg).ToBe(0);
+        Expect(zds_member_exists(dsname, "DEL1")).ToBe(false);
+        Expect(zds_member_exists(dsname, "KEEP1")).ToBe(true);
+      });
+
+      it("should delete a member while another process holds a shared allocation", [&]() -> void
+      {
+        std::string dsname = get_random_ds(3);
+        created_dsns.push_back(dsname);
+        ZDS zds{};
+        create_pds(&zds, dsname);
+        write_to_dsn(dsname + "(DEL1)", "delete me");
+        write_to_dsn(dsname + "(KEEP1)", "keep me");
+
+        int ready_pipe[2];
+        int release_pipe[2];
+        if (pipe(ready_pipe) != 0)
+          throw std::runtime_error("Failed to create allocation readiness pipe");
+        if (pipe(release_pipe) != 0)
+        {
+          close(ready_pipe[0]);
+          close(ready_pipe[1]);
+          throw std::runtime_error("Failed to create allocation release pipe");
+        }
+
+        pid_t child = fork();
+        if (child == -1)
+        {
+          close(ready_pipe[0]);
+          close(ready_pipe[1]);
+          close(release_pipe[0]);
+          close(release_pipe[1]);
+          throw std::runtime_error("Failed to fork allocation holder");
+        }
+        if (child == 0)
+        {
+          close(ready_pipe[0]);
+          close(release_pipe[1]);
+          unsigned int code = 0;
+          std::string response;
+          std::string ddname;
+          int alloc_rc = zut_bpxwdyn_rtdd("ALLOC DA('" + dsname + "') SHR", &code, response, ddname);
+          ssize_t sent = write(ready_pipe[1], &alloc_rc, sizeof(alloc_rc));
+          close(ready_pipe[1]);
+          char release;
+          read(release_pipe[0], &release, sizeof(release));
+          close(release_pipe[0]);
+          int free_rc = alloc_rc == 0 ? zut_bpxwdyn("FREE DD(" + ddname + ")", &code, response) : alloc_rc;
+          _exit(sent == sizeof(alloc_rc) && free_rc == 0 ? 0 : 1);
+        }
+
+        close(ready_pipe[1]);
+        close(release_pipe[0]);
+        int alloc_rc = RTNCD_FAILURE;
+        ssize_t received = read(ready_pipe[0], &alloc_rc, sizeof(alloc_rc));
+        close(ready_pipe[0]);
+
+        int remove_rc = 0;
+        int remove_errno = 0;
+        int delete_rc = RTNCD_FAILURE;
+        if (received == sizeof(alloc_rc) && alloc_rc == 0)
+        {
+          std::string path = "//'" + dsname + "(DEL1)'";
+          remove_rc = remove(path.c_str());
+          remove_errno = errno;
+          if (remove_rc != 0 && remove_errno == 91)
+            delete_rc = zds_delete_dsn(&zds, dsname + "(DEL1)");
+        }
+
+        close(release_pipe[1]);
+        int child_status = 0;
+        pid_t waited = waitpid(child, &child_status, 0);
+
+        Expect(received).ToBe(static_cast<ssize_t>(sizeof(alloc_rc)));
+        Expect(alloc_rc).ToBe(0);
+        Expect(remove_rc).Not().ToBe(0);
+        Expect(remove_errno).ToBe(91);
+        ExpectWithContext(delete_rc, zds.diag.e_msg).ToBe(0);
+        Expect(waited).ToBe(child);
+        Expect(WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0).ToBe(true);
+
+        std::vector<ZDSMem> members;
+        ZDS list_zds{};
+        ExpectWithContext(zds_list_members(&list_zds, dsname, members), list_zds.diag.e_msg).ToBe(0);
+        Expect(members.size()).ToBe(1);
+        Expect(members[0].name).ToBe("KEEP1");
+      }, extended_timeout);
+
+      it("should not recreate a member that was deleted with the library allocated shared", [&]() -> void
+      {
+        ZDS zds = {0};
+        std::string dsname = get_random_ds(3);
+        created_dsns.push_back(dsname);
+        create_pds(&zds, dsname);
+        write_to_dsn(dsname + "(DEL1)", "delete me");
+
+        int rc = zds_delete_member_shared(&zds, dsname + "(del1)");
+        ExpectWithContext(rc, zds.diag.e_msg).ToBe(0);
+
+        std::vector<ZDSMem> members;
+        ZDS list_zds = {0};
+        zds_list_members(&list_zds, dsname, members);
+        Expect(members.size()).ToBe(0);
+      });
+
+      it("should report a missing member as not found when deleting with the library allocated shared", [&]() -> void
+      {
+        ZDS zds = {0};
+        std::string dsname = get_random_ds(3);
+        created_dsns.push_back(dsname);
+        create_pds(&zds, dsname);
+        write_to_dsn(dsname + "(KEEP1)", "keep me");
+
+        int rc = zds_delete_member_shared(&zds, dsname + "(NOEXIST)");
+        Expect(rc).ToBe(RTNCD_FAILURE);
+        Expect(zds.diag.detail_rc).ToBe(ZDS_RTNCD_NOT_FOUND);
+
+        std::vector<ZDSMem> members;
+        ZDS list_zds = {};
+        ExpectWithContext(zds_list_members(&list_zds, dsname, members), list_zds.diag.e_msg).ToBe(0);
+        Expect(members.size()).ToBe(1);
+        Expect(members[0].name).ToBe("KEEP1");
+      });
+
       it("should delete data set successfully when valid", [&]() -> void
       {
         ZDS zds = {0};

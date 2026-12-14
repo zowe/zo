@@ -16,22 +16,21 @@ import { ZSshUtils } from "../ZSshUtils";
 export class SessionContext implements Disposable {
     private sshConn?: NodeSSH;
     private connectPromise?: Promise<NodeSSH>;
+    private connectionLifetime?: AbortController;
 
     constructor(private readonly session: SshSession) {}
 
     public [Symbol.dispose](): void {
-        if (this.sshConn != null) {
-            this.sshConn.dispose();
-        } else if (this.connectPromise != null) {
-            // A connect is still in flight (e.g. dispose ran while concurrent calls were still
-            // establishing it). Dispose must stay synchronous, so dispose it once it settles
-            // instead of leaking the socket; swallow a failed connect because getSsh handles
-            // the error and disposes the attempted connection.
-            this.connectPromise.then(
-                (ssh) => ssh.dispose(),
-                () => {},
-            );
-        }
+        const ssh = this.sshConn;
+        const lifetime = this.connectionLifetime;
+        const connecting = this.connectPromise != null;
+        this.sshConn = undefined;
+        this.connectionLifetime = undefined;
+        this.connectPromise = undefined;
+
+        lifetime?.abort(new Error("SSH connection was disposed before it finished connecting"));
+        if (connecting) ssh?.connection?.destroy();
+        ssh?.dispose();
     }
 
     public get ISshSession(): ISshSession {
@@ -39,27 +38,40 @@ export class SessionContext implements Disposable {
     }
 
     public async getSsh(): Promise<NodeSSH> {
-        if (this.sshConn != null && !this.sshConn.isConnected()) {
-            this.sshConn.dispose();
-            this.sshConn = undefined;
-            this.connectPromise = undefined;
-        }
-        this.connectPromise ??= (async () => {
-            const ssh = new NodeSSH();
-            try {
-                await ssh.connect(ZSshUtils.buildSshConfig(this.session) as Config);
-                this.sshConn = ssh;
-                return ssh;
-            } catch (error) {
-                ssh.dispose();
-                throw error;
-            }
-        })();
+        if (this.connectPromise != null) return this.connectPromise;
+        if (this.sshConn?.isConnected()) return this.sshConn;
+
+        this[Symbol.dispose]();
+        const ssh = new NodeSSH();
+        const lifetime = new AbortController();
+        this.sshConn = ssh;
+        this.connectionLifetime = lifetime;
+        this.connectPromise = this.connect(ssh, lifetime);
+        return this.connectPromise;
+    }
+
+    private async connect(ssh: NodeSSH, lifetime: AbortController): Promise<NodeSSH> {
+        const { signal } = lifetime;
+        let onAbort: () => void;
+        const canceled = new Promise<never>((_resolve, reject) => {
+            onAbort = () => reject(signal.reason);
+            signal.addEventListener("abort", onAbort, { once: true });
+        });
+
         try {
-            return await this.connectPromise;
+            const connecting = Promise.resolve().then(() => {
+                signal.throwIfAborted();
+                return ssh.connect(ZSshUtils.buildSshConfig(this.session, undefined, signal) as Config);
+            });
+            await Promise.race([connecting, canceled]);
+            signal.throwIfAborted();
+            return ssh;
         } catch (error) {
-            this.connectPromise = undefined;
+            if (this.connectionLifetime === lifetime) this[Symbol.dispose]();
             throw error;
+        } finally {
+            signal.removeEventListener("abort", onAbort);
+            if (this.connectionLifetime === lifetime) this.connectPromise = undefined;
         }
     }
 }
