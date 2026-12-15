@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- Added additional error handling when parsing RPC responses. [TODO](TODO)
+- Added additional error handling when parsing RPC responses. [#1264](https://github.com/zowe/zo/pull/1264)
 
 ## `1.2.1`
 
