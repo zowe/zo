@@ -6,6 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
+- `c`: Fixed a false "Etag mismatch" error when writing to a data set in binary mode with an etag. The etag check now reads the data set in binary mode, matching the write. [#1258](https://github.com/zowe/zo/pull/1258/)
 - `c`: Set a minimum hardware architecture level (`ZosMinArch=11`). [#1249](https://github.com/zowe/zo/issues/1249)
 
 ## `1.2.1`
