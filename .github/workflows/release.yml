@@ -43,7 +43,7 @@ jobs:
           exit 1
 
   build:
-    if: ${{ github.ref_protected }}
+    if: ${{ github.ref_protected || inputs.dry-run }}
     needs: validate-version
     uses: ./.github/workflows/zos-build.yml
     with:
@@ -80,6 +80,7 @@ jobs:
           node-version: lts/*
 
       - name: Setup JFrog CLI
+        if: ${{ !inputs.dry-run }}
         uses: jfrog/setup-jfrog-cli@4c2f06da03095113100534a16d58d8a252680949 # v5.3.5
         env:
           JF_ENV_1: ${{ secrets.JF_ARTIFACTORY_TOKEN }}
