@@ -4,6 +4,10 @@ All notable changes to the Client code for "@zowe/zowex-for-zowe-sdk" are docume
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added optional `fallbackDir` property to `ZSshClient.serverInfo`, set when the `zo` server could not use the home directory and is storing logs and temporary files in a temporary directory instead. The SDK also logs a warning when this happens. [#XXXX](https://github.com/zowe/zo/pull/XXXX)
+
 ## `1.2.1`
 
 - Added SSH server identity verification before the SDK sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)

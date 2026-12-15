@@ -17,6 +17,11 @@ export interface ServerInfo {
     version?: string;
     /** Whether the server's executable directory is writable; omitted by older servers. */
     serverPathWritable?: boolean;
+    /**
+     * Temporary directory used for logs and temp files when the user's home directory is missing,
+     * not writable, or untrusted. Omitted when the home directory is used or by older servers.
+     */
+    fallbackDir?: string;
 }
 
 export interface ClientOptions {

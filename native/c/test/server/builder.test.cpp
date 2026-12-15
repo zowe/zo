@@ -303,7 +303,7 @@ void server_builder_tests()
           Expect(mkdir(directory.fifo_dir.c_str(), 0700)).ToBe(0);
           const std::string &unsafe_dir = parent ? directory.zowex_dir : directory.fifo_dir;
           Expect(chmod(unsafe_dir.c_str(), mode)).ToBe(0);
-          expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Temporary directory must be user-owned, non-symlink, and mode 0700");
+          expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Directory must be user-owned, non-symlink, and mode 0700");
         }
       }
     });
@@ -321,7 +321,7 @@ void server_builder_tests()
         }
         const std::string &unsafe_dir = parent ? directory.zowex_dir : directory.fifo_dir;
         Expect(symlink(target.c_str(), unsafe_dir.c_str())).ToBe(0);
-        expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Temporary directory must be user-owned, non-symlink, and mode 0700");
+        expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Directory must be user-owned, non-symlink, and mode 0700");
         struct stat info{};
         const int stat_rc = lstat(directory.fifo_path.c_str(), &info);
         const int stat_errno = errno;
@@ -334,7 +334,7 @@ void server_builder_tests()
     {
       TestFifoDirectory directory;
       Expect(chmod(directory.path.c_str(), 0770)).ToBe(0);
-      expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Temporary files require a user-owned home");
+      expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Home directory must be user-owned");
     });
 
     it("fails when the home directory cannot be resolved", []()
@@ -342,7 +342,7 @@ void server_builder_tests()
       TestFifoDirectory directory;
       const std::string missing_home = directory.path + "/missing";
       setenv("HOME", missing_home.c_str(), 1);
-      expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Cannot resolve the home directory for temporary files");
+      expect_transform_failure(fifo_builder(), {{"stream", plugin::Argument(1LL)}}, "Cannot resolve the home directory. Contact your system administrator");
     });
 
     it("throws on a non-integer stream ID and prevents handler execution", []()

@@ -9,6 +9,7 @@
  *
  */
 
+#include <climits>
 #include <stdexcept>
 #include <csignal>
 #include <unistd.h>
@@ -229,6 +230,52 @@ void zo_server_tests()
       Expect(response).ToContain("\"status\":\"ready\"");
       const std::string writable = access(zo_dir.c_str(), W_OK) == 0 ? "true" : "false";
       Expect(response).ToContain("\"serverPathWritable\":" + writable);
+    });
+    it("should omit fallbackDir when the home directory is usable", []() -> void
+    {
+      ServerHandle server = start_server(zo_server_command);
+      std::string response = read_line_from_server(server);
+      stop_server(server);
+
+      Expect(response).ToContain("\"status\":\"ready\"");
+      Expect(response).Not().ToContain("fallbackDir");
+    });
+    it("should fall back to a private TMPDIR directory when the home directory is missing or not writable", []() -> void
+    {
+      for (bool missing : {true, false})
+      {
+        char test_dir[] = "/tmp/zo_fallback_test_XXXXXX";
+        Expect(mkdtemp(test_dir) != nullptr).ToBe(true);
+        char resolved_dir[PATH_MAX];
+        Expect(realpath(test_dir, resolved_dir) != nullptr).ToBe(true);
+        const std::string home = std::string(resolved_dir) + "/home";
+        if (!missing)
+        {
+          Expect(mkdir(home.c_str(), 0500)).ToBe(0);
+        }
+
+        ServerHandle server = start_server("HOME=" + home + " TMPDIR=" + resolved_dir + " ZO_LOGS_DIR= " + zo_server_command);
+        std::string response = read_line_from_server(server);
+        stop_server(server);
+
+        Expect(response).ToContain("\"status\":\"ready\"");
+        const std::regex re(R"("fallbackDir"\s*:\s*"([^"]*)")");
+        std::smatch m;
+        Expect(std::regex_search(response, m, re)).ToBe(true);
+        const std::string fallback_dir = m[1].str();
+        Expect(fallback_dir.find(std::string(resolved_dir) + "/zowex_" + std::to_string(geteuid()) + "_")).ToBe(size_t(0));
+
+        struct stat info{};
+        Expect(lstat(fallback_dir.c_str(), &info)).ToBe(0);
+        Expect(S_ISDIR(info.st_mode)).ToBe(true);
+        Expect(info.st_uid).ToBe(geteuid());
+        Expect(info.st_mode & 07777).ToBe(0700);
+        Expect(lstat((fallback_dir + "/logs/zowex_server.log").c_str(), &info)).ToBe(0);
+
+        chmod(home.c_str(), 0700);
+        std::string output;
+        execute_command_with_output("rm -rf " + std::string(resolved_dir), output);
+      }
     });
     it("should ignore an invalid ZO_NUM_WORKERS when a worker CLI argument is supplied", []() -> void
     {

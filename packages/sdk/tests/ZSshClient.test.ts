@@ -694,6 +694,41 @@ describe("ZSshClient", () => {
             expect(client.serverVersion).toBe(client.serverInfo?.version);
         });
 
+        it("should log a warning when the ready message includes fallbackDir", () => {
+            const fakeLogger = { debug: vi.fn(), warn: vi.fn() };
+            vi.spyOn(Logger, "getAppLogger").mockReturnValue(fakeLogger as any);
+            const sshStream = { stderr: new EventEmitter(), stdout: new EventEmitter() };
+            const client: ZSshClient = new (ZSshClient as any)();
+            const serverInfo = { version: "0.6.1", fallbackDir: "/tmp/zowex_123_AbC123" };
+            const data = (client as any).getServerStatus(
+                sshStream,
+                JSON.stringify({ status: "ready", data: serverInfo }),
+                "zo server",
+            );
+
+            expect(data).toEqual(serverInfo);
+            expect(fakeLogger.warn).toHaveBeenCalledWith(
+                expect.stringContaining("Contact your system administrator"),
+                serverInfo.fallbackDir,
+            );
+        });
+
+        it("should not log a warning when the ready message omits fallbackDir", () => {
+            const fakeLogger = { debug: vi.fn(), warn: vi.fn() };
+            vi.spyOn(Logger, "getAppLogger").mockReturnValue(fakeLogger as any);
+            const sshStream = { stderr: new EventEmitter(), stdout: new EventEmitter() };
+            const client: ZSshClient = new (ZSshClient as any)();
+            const serverInfo = { version: "0.6.1" };
+            const data = (client as any).getServerStatus(
+                sshStream,
+                JSON.stringify({ status: "ready", data: serverInfo }),
+                "zo server",
+            );
+
+            expect(data).toEqual(serverInfo);
+            expect(fakeLogger.warn).not.toHaveBeenCalled();
+        });
+
         it("should reject execAsync when the stream closes before the server is ready", async () => {
             const sshStream = Object.assign(new EventEmitter(), {
                 stderr: new EventEmitter(),
