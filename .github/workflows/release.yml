@@ -18,7 +18,7 @@ on:
           - debug
         default: release
       dry-run:
-        description: Dry run mode
+        description: Skip the version and publish steps
         required: false
         type: boolean
 
