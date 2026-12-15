@@ -4,6 +4,10 @@ All notable changes to the Client code for "@zowe/zowex-for-zowe-sdk" are docume
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added additional error handling when parsing RPC responses. [TODO](TODO)
+
 ## `1.2.1`
 
 - Added SSH server identity verification before the SDK sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)

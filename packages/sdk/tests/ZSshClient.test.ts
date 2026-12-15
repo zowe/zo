@@ -645,6 +645,51 @@ describe("ZSshClient", () => {
             });
         });
 
+        it("should not throw if the response lacks an error code", async () => {
+            const rpcResponseStringError: RpcResponse = {
+                jsonrpc: "2.0",
+                error: { message: "No code for me" } as any,
+                id: 1,
+            };
+            const request: CommandRequest = { command: "ping" };
+            const writeMock = vi.fn();
+            const client: ZSshClient = new (ZSshClient as any)();
+            (client as any).mSshStream = { stdin: { write: writeMock } };
+            const response = client.request(request);
+            (client as any).processResponses(`${JSON.stringify(rpcResponseStringError)}\n`);
+            await expect(response).rejects.toMatchObject({
+                message: rpcResponseStringError.error.message,
+            });
+        });
+
+        it.each(["null\n", "true\n", '"a string"\n', "5\n"])(
+            "should report an invalid JSON response if the response is a literal rather than a response object",
+            async (literal) => {
+                const request: CommandRequest = { command: "ping" };
+                const writeMock = vi.fn();
+                const client: ZSshClient = new (ZSshClient as any)();
+                (client as any).mSshStream = { stdin: { write: writeMock } };
+                const response = client.request(request);
+                const handledErrors: Error[] = [];
+                (client as any).mErrHandler = (e: Error) => {
+                    handledErrors.push(e);
+                };
+                (client as any).processResponses(literal);
+                expect(handledErrors.length).toBeGreaterThan(0);
+                expect(handledErrors.map((e) => e.message)).toContain(
+                    `Invalid JSON response: ${literal.replace("\n", "")}`,
+                );
+                // then give it a good response to resolve the promise
+                const goodRpcResponse: RpcResponse = {
+                    jsonrpc: "2.0",
+                    result: { message: "Wonderful!" },
+                    id: 1,
+                };
+                (client as any).processResponses(`${JSON.stringify(goodRpcResponse)}\n`);
+                expect(await response).toEqual(goodRpcResponse.result);
+            },
+        );
+
         it("should send request that times out", async () => {
             const request: CommandRequest = { command: "ping" };
             const writeMock = vi.fn();
