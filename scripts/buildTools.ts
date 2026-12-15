@@ -237,7 +237,7 @@ class WatchUtils {
             this.pendingChanges.set(filePath, { kind: changeKind, mtime: fs.statSync(absLocalPath).mtime });
         }
 
-        this.watcher = chokidar.watch(["**/*"], {
+        this.watcher = chokidar.watch(".", {
             cwd: this.rootDir,
             ignored: /(^|[\\/])\.cache([\\/]|$)/,
             ignoreInitial: true,
