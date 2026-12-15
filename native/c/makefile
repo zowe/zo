@@ -29,9 +29,9 @@ CPP_BND_FLAGS=$(CPP_BND_DEBUG_FLAGS) $(DEBUGGER_FLAGS)
 CPP_BND_FLAGS_AUTH=$(CPP_BND_DEBUG_FLAGS_AUTH) $(DEBUGGER_FLAGS)
 C_FLAGS+=$(DEBUGGER_FLAGS)
 DLL_BND_FLAGS=$(DLL_BND_DEBUG_FLAGS) $(DEBUGGER_FLAGS)
-CPP_FLAGS+=$(DEBUGGER_FLAGS) $(OTHER_C_FLAGS)
-# Metal C (xlc) rejects full `-g` (GONUMBER/TEST conflict with METAL/INLINE) and the
-# clang-only `-H -dM`; use `-g1` like the RELEASE/dev builds.
+CPP_FLAGS+=$(DEBUGGER_FLAGS)
+# Metal C (xlc) rejects full `-g` (GONUMBER/TEST conflict with METAL/INLINE); use `-g1`
+# like the RELEASE/dev builds.
 ASM_FLAGS+=--verbose
 ADD_GIT_HASH=TRUE
 .ELSIF $(BuildType) == RELEASE

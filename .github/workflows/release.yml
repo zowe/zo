@@ -9,6 +9,14 @@ on:
         description: Version number to publish (e.g., 1.0.0)
         required: false
         type: string
+      build-type:
+        description: Build type for the z/OS server
+        required: false
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
       dry-run:
         description: Dry run mode
         required: false
@@ -28,12 +36,18 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
 
+      - name: Validate build type
+        if: ${{ inputs.version != '' && inputs.build-type == 'debug' }}
+        run: |
+          echo "::error::Debug builds do not produce server artifacts and cannot be used to publish a versioned release"
+          exit 1
+
   build:
     if: ${{ github.ref_protected }}
     needs: validate-version
     uses: ./.github/workflows/zos-build.yml
     with:
-      debug: ${{ github.event_name == 'schedule' }}
+      debug: ${{ github.event_name == 'schedule' || inputs.build-type == 'debug' }}
       version: ${{ inputs.version }}
     permissions:
       actions: read
