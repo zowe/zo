@@ -8,6 +8,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 - `c`: Fixed a false "Etag mismatch" error when writing to a data set in binary mode with an etag. The etag check now reads the data set in binary mode, matching the write. [#1258](https://github.com/zowe/zo/pull/1258/)
 - `c`: Set a minimum hardware architecture level (`ZosMinArch=11`). [#1249](https://github.com/zowe/zo/issues/1249)
+- `c`: The `zo server` command now falls back to a private, randomly named directory under `$TMPDIR` (default `/tmp`) for logs and temporary files when the home directory is missing, not writable, or untrusted, reports it as `fallbackDir` in the ready message, and logs a warning that asks the user to contact their system administrator. [#XXXX](https://github.com/zowe/zo/pull/XXXX)
 
 ## `1.2.1`
 

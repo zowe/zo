@@ -15,14 +15,13 @@
 #include "../zds.hpp"
 #include "../zjb.hpp"
 #include "../zuttype.h"
-#include "../zlog_util.hpp"
+#include "../zdata_dir.hpp"
 #include "ihapsa.h"
 #include "ihaascb.h"
 #include "ihaassb.h"
 #include "iazjsab.h"
 #include <unistd.h>
 #include <map>
-#include <climits>
 #include <cstring>
 #include "../zdbg.h"
 
@@ -36,60 +35,22 @@ namespace
 {
 bool prepare_dsect_output_dir(std::string &path, std::ostream &error)
 {
-  const std::string home = zlog_util::get_home_dir();
-  char resolved_home[PATH_MAX];
-  if (home.empty() || realpath(home.c_str(), resolved_home) == nullptr)
+  try
   {
-    error << "Error: cannot resolve the home directory for ccnedsct output" << std::endl;
+    path = zdata_dir::resolve() + "/ccnedsct";
+    if (path.find('\'') != std::string::npos)
+    {
+      error << "Error: ccnedsct output directory cannot contain a single quote" << std::endl;
+      return false;
+    }
+    zdata_dir::ensure_private_dir(path);
+    return true;
+  }
+  catch (const std::exception &e)
+  {
+    error << "Error: cannot prepare ccnedsct output directory: " << e.what() << std::endl;
     return false;
   }
-
-  // Validate the resolved home path from the root down.
-  for (char *end = resolved_home + 1;; ++end)
-  {
-    if (*end != '/' && *end != '\0')
-      continue;
-    const char separator = *end;
-    *end = '\0';
-    struct stat info{};
-    const bool trusted = lstat(resolved_home, &info) == 0 && S_ISDIR(info.st_mode) &&
-                         (info.st_uid == geteuid() || (separator != '\0' && info.st_uid == 0)) &&
-                         (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
-    *end = separator;
-    if (!trusted)
-    {
-      error << "Error: ccnedsct requires a user-owned home with trusted, non-group/world-writable directories"
-            << std::endl;
-      return false;
-    }
-    if (separator == '\0')
-      break;
-  }
-
-  path = zlog_util::strip_trailing_slashes(resolved_home);
-  if (path.find('\'') != std::string::npos)
-  {
-    error << "Error: ccnedsct output directory cannot contain a single quote" << std::endl;
-    return false;
-  }
-  for (const char *suffix : {"/.zowex", "/ccnedsct"})
-  {
-    path += suffix;
-    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
-    {
-      error << "Error: cannot create ccnedsct output directory '" << path << "': " << strerror(errno) << std::endl;
-      return false;
-    }
-    struct stat info{};
-    if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() ||
-        (info.st_mode & 07777) != 0700)
-    {
-      error << "Error: ccnedsct output directory '" << path << "' must be user-owned, non-symlink, and mode 0700"
-            << std::endl;
-      return false;
-    }
-  }
-  return true;
 }
 
 bool create_dsect_output(std::string &path, std::ostream &error)

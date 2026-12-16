@@ -26,6 +26,7 @@
 #include "zjb.hpp"
 #include "zut.hpp"
 #include "zutils.hpp"
+#include "ztemp.hpp"
 // #include "zstorage.metal.test.h"
 
 using namespace ztst;
@@ -891,16 +892,19 @@ void zds_tests()
         create_pds(&zds, dsn);
         std::string member = dsn + "(BIN)";
 
-        std::string temp_file = "/tmp/zds_bin_stream_" + std::to_string(getpid());
-        std::ofstream temp_out(temp_file);
-        temp_out << zbase64::encode(binary_input);
-        temp_out.close();
+        ztemp::FileGuard temp_file;
+        const std::string encoded = zbase64::encode(binary_input);
+        {
+          std::ofstream temp_out(temp_file.path(), std::ios::binary | std::ios::trunc);
+          temp_out << encoded;
+          temp_out.close();
+          Expect(temp_out.good()).ToBe(true);
+        }
 
         zds.encoding_opts.data_type = eDataTypeBinary;
         size_t content_len = 0;
         ZDSWriteOpts wopts{.zds = &zds, .dsname = member};
-        int wrc = zds_write_streamed(wopts, temp_file, &content_len);
-        unlink(temp_file.c_str());
+        int wrc = zds_write_streamed(wopts, temp_file.path(), &content_len);
         ExpectWithContext(wrc, zds.diag.e_msg).ToBe(RTNCD_SUCCESS);
         Expect(content_len).ToBe(binary_input.size());
 

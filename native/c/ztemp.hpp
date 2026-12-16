@@ -12,11 +12,10 @@
 #ifndef ZTEMP_HPP
 #define ZTEMP_HPP
 
-#include "zlog_util.hpp"
+#include "zdata_dir.hpp"
 #include "zlogger.hpp"
 #include <cerrno>
 #include <cstdlib>
-#include <limits.h>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -25,52 +24,12 @@
 
 namespace ztemp
 {
-// Creates or validates ~/.zowex/temp as a private, user-owned directory.
+// Creates or validates `<base>/temp` as a private, user-owned directory (see zdata_dir).
 // Throws on unsafe paths or filesystem failures. Callers own their files' cleanup.
 inline std::string prepare_dir()
 {
-  const std::string home = zlog_util::get_home_dir();
-  char resolved_home[PATH_MAX];
-  if (home.empty() || realpath(home.c_str(), resolved_home) == nullptr)
-  {
-    throw std::runtime_error("Cannot resolve the home directory for temporary files");
-  }
-
-  // Validate from the root down so another account cannot replace a parent directory.
-  for (char *end = resolved_home + 1;; ++end)
-  {
-    if (*end != '/' && *end != '\0')
-      continue;
-    const char separator = *end;
-    *end = '\0';
-    struct stat info{};
-    const bool trusted = lstat(resolved_home, &info) == 0 && S_ISDIR(info.st_mode) &&
-                         (info.st_uid == geteuid() || (separator != '\0' && info.st_uid == 0)) &&
-                         (info.st_mode & (S_IWGRP | S_IWOTH)) == 0;
-    *end = separator;
-    if (!trusted)
-    {
-      throw std::runtime_error("Temporary files require a user-owned home with trusted, non-group/world-writable directories");
-    }
-    if (separator == '\0')
-      break;
-  }
-
-  std::string path = zlog_util::strip_trailing_slashes(resolved_home);
-  for (const char *suffix : {"/.zowex", "/temp"})
-  {
-    path += suffix;
-    if (mkdir(path.c_str(), 0700) != 0 && errno != EEXIST)
-    {
-      throw std::runtime_error("Failed to create temporary directory: " + path + ", errno: " + std::to_string(errno));
-    }
-    struct stat info{};
-    if (lstat(path.c_str(), &info) != 0 || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() ||
-        (info.st_mode & 07777) != 0700)
-    {
-      throw std::runtime_error("Temporary directory must be user-owned, non-symlink, and mode 0700: " + path);
-    }
-  }
+  const std::string path = zdata_dir::resolve() + "/temp";
+  zdata_dir::ensure_private_dir(path);
   return path;
 }
 namespace detail
