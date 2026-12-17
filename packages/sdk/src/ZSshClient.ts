@@ -525,20 +525,19 @@ export class ZSshClient extends RpcClientApi implements Disposable {
                 this.mErrHandler(new Error(errMsg));
                 continue;
             }
-
-            if ("method" in response) {
-                this.handleNotification(response);
-            } else {
-                try {
+            try {
+                if ("method" in response) {
+                    this.handleNotification(response);
+                } else {
                     this.handleResponse(response);
-                } catch (err) {
-                    const errMsg = Logger.getAppLogger().error(
-                        "Unhandled error handling response ID %d: %s",
-                        responseId,
-                        err.message,
-                    );
-                    this.mErrHandler(new Error(errMsg));
                 }
+            } catch (err) {
+                const errMsg = Logger.getAppLogger().error(
+                    "Unhandled error handling response ID %d: %s",
+                    responseId,
+                    err.message,
+                );
+                this.mErrHandler(new Error(errMsg));
             }
         }
         return responses[responses.length - 1];
