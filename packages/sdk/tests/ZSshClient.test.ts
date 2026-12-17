@@ -643,7 +643,6 @@ describe("ZSshClient", () => {
                 causeErrors: "plain text detail",
                 additionalDetails: "plain text detail",
             });
-            
         });
 
         it("should not throw if the response lacks an error code", async () => {
