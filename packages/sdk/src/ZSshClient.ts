@@ -506,7 +506,10 @@ export class ZSshClient extends RpcClientApi implements Disposable {
             try {
                 response = JSON.parse(responses[i]);
                 Logger.getAppLogger().trace(`Received response: ${JSON.stringify(Censor.censorObject(response))}`);
-                ImperativeExpect.toBeEqual(response != null && typeof response === "object", true);
+                ImperativeExpect.toBeEqual(
+                    response != null && typeof response === "object" && !Array.isArray(response),
+                    true,
+                );
             } catch {
                 const errMsg = Logger.getAppLogger().error(
                     "Invalid JSON response: %s",
@@ -575,7 +578,7 @@ export class ZSshClient extends RpcClientApi implements Disposable {
             this.mRequestMap.get(response.id).rpc.reject(
                 new ImperativeError({
                     msg: response.error.message,
-                    errorCode: (response.error?.code ?? "").toString(),
+                    errorCode: (response.error.code ?? "").toString(),
                     // The server may attach a structured error payload (e.g. the safReturns SAF/ESM
                     // codes from a failed certificate command) as an object instead of a string. Keep
                     // the raw value available via causeErrors, and stringify it for additionalDetails

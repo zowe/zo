@@ -643,6 +643,7 @@ describe("ZSshClient", () => {
                 causeErrors: "plain text detail",
                 additionalDetails: "plain text detail",
             });
+            
         });
 
         it("should not throw if the response lacks an error code", async () => {
@@ -662,7 +663,7 @@ describe("ZSshClient", () => {
             });
         });
 
-        it.each(["null\n", "true\n", '"a string"\n', "5\n"])(
+        it.each(["null\n", "true\n", '"a string"\n', "5\n", '["wow"]\n', "[]\n"])(
             "should report an invalid JSON response if the response is a literal rather than a response object",
             async (literal) => {
                 const request: CommandRequest = { command: "ping" };
