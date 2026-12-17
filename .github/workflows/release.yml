@@ -18,7 +18,7 @@ on:
           - debug
         default: release
       dry-run:
-        description: Skip the version and publish steps
+        description: Skip the version and publish steps (only applies to protected branches)
         required: false
         type: boolean
 
@@ -51,7 +51,7 @@ jobs:
     secrets: inherit
 
   release:
-    if: ${{ inputs.build-type != 'debug' }}
+    if: ${{ github.ref_protected && inputs.build-type != 'debug' }}
     runs-on: ubuntu-latest
     needs: build
     environment:
@@ -92,9 +92,10 @@ jobs:
 
       - name: Set Environment
         run: |
-          RUN_ID=$([ -z "$VERSION" ] && \
-            gh run list --branch=${{ github.ref }} --workflow=zos-build.yml --limit=1 --json=databaseId --jq='.[0].databaseId' || \
+          RUN_ID=$([ "$GITHUB_EVENT_NAME" = "schedule" ] && \
+            gh run list --branch=${{ github.ref_name }} --workflow=zos-build.yml --event=push --status=success --limit=1 --json=databaseId --jq='.[0].databaseId' || \
             echo "${{ github.run_id }}")
+          [ -n "$RUN_ID" ] || { echo "::error::No successful zos-build.yml run found"; exit 1; }
           DATESTAMP=$(date +"%Y-%m-%d-%H%M%S")
           NEW_VERSION=$([ -z "$VERSION" ] && jq -r '.version' package.json || echo "$VERSION")
           NEW_VERSION_SUFFIX=$([ -z "$VERSION" ] && echo "$NEW_VERSION-$DATESTAMP" || echo "$NEW_VERSION")
