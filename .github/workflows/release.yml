@@ -92,10 +92,13 @@ jobs:
 
       - name: Set Environment
         run: |
-          RUN_ID=$([ "$GITHUB_EVENT_NAME" = "schedule" ] && \
-            gh run list --branch=${{ github.ref_name }} --workflow=zos-build.yml --event=push --status=success --limit=1 --json=databaseId --jq='.[0].databaseId' || \
-            echo "${{ github.run_id }}")
-          [ -n "$RUN_ID" ] || { echo "::error::No successful zos-build.yml run found"; exit 1; }
+          RUN_ID=${{ github.run_id }}
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            read -r RUN_ID SERVER_SHA <<< "$(gh run list --branch=${{ github.ref_name }} --workflow=zos-build.yml --event=push --status=success --limit=1 --json=databaseId,headSha --jq='.[] | "\(.databaseId) \(.headSha)"')"
+            [ -n "$RUN_ID" ] || { echo "::error::No successful zos-build.yml run found"; exit 1; }
+            git diff --quiet "$SERVER_SHA" HEAD -- native/ ':!native/CHANGELOG.md' || \
+              { echo "::error::Latest server build ($SERVER_SHA) does not include native changes on HEAD"; exit 1; }
+          fi
           DATESTAMP=$(date +"%Y-%m-%d-%H%M%S")
           NEW_VERSION=$([ -z "$VERSION" ] && jq -r '.version' package.json || echo "$VERSION")
           NEW_VERSION_SUFFIX=$([ -z "$VERSION" ] && echo "$NEW_VERSION-$DATESTAMP" || echo "$NEW_VERSION")
