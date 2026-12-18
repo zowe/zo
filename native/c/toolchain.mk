@@ -95,7 +95,6 @@ CPP_FLAGS_BASE=$(TARGET_FLAGS) -march=arch$(ZosMinArch) -fvisibility=default -c 
 # Enable only Metal C instrumentation; C++ logging is always available.
 LOG_FLAGS=-DZLOG_ENABLE
 DEBUGGER_FLAGS=-g
-OTHER_C_FLAGS=-H -dM
 .ELSIF $(BuildType) == RELEASE
 RELEASE_FLAGS=-g0 -O2
 .END
