@@ -145,7 +145,7 @@ InteractiveResult run_interactive_session(const std::string &program, const std:
   }
 
   close(terminal);
-  Expect(pid).ToBeGreaterThan(0);
+  Expect(pid > 0).ToBe(true);
   std::string response;
   char buffer[512];
   ssize_t count;
