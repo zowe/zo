@@ -25,6 +25,7 @@
 #include "../server/rpc_server.hpp"
 #include "../server/rpc_commands.hpp"
 #include "../server/dispatcher.hpp"
+#include "../zdata_dir.hpp"
 #include "../zlogger.hpp"
 #include "../server/worker.hpp"
 #include "../server/plugin_bridge.hpp"
@@ -119,6 +120,11 @@ void ZServer::print_ready_message()
   {
     data.add_to_object("serverPathWritable", zjson::Value(access(options.exec_dir.c_str(), W_OK) == 0));
   }
+  const std::string fallback_dir = zdata_dir::fallback_path();
+  if (!fallback_dir.empty())
+  {
+    data.add_to_object("fallbackDir", zjson::Value(fallback_dir));
+  }
 
   StatusMessage status_msg{
       .status = "ready",
@@ -154,8 +160,28 @@ void ZServer::run(const server::Options &opts)
 {
   options = opts;
 
+  // Resolve before the ready message so it reports any fallback directory
+  std::string data_dir_error;
+  try
+  {
+    zdata_dir::resolve();
+  }
+  catch (const std::exception &e)
+  {
+    data_dir_error = e.what();
+  }
+
   ZLogger::get_instance().initialize_server(options.verbose);
   LOG_INFO("Starting zo server with %lld workers and %lld seconds until request timeout (verbose=%s)", options.num_workers, options.request_timeout, options.verbose ? "true" : "false");
+  const std::string fallback_dir = zdata_dir::fallback_path();
+  if (!data_dir_error.empty())
+  {
+    LOG_ERROR("No usable directory for temporary files: %s", data_dir_error.c_str());
+  }
+  else if (!fallback_dir.empty())
+  {
+    LOG_WARN("%s. Using fallback directory %s for logs and temporary files.", zdata_dir::fallback_reason().c_str(), fallback_dir.c_str());
+  }
 
   setup_signal_handlers();
 

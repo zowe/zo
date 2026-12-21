@@ -24,6 +24,7 @@
 #include "commands/tso.hpp"
 #include "commands/uss.hpp"
 #include "extend/plugin.hpp"
+#include "zdata_dir.hpp"
 #include "zlogger.hpp"
 
 // Version information
@@ -59,8 +60,25 @@ static bool get_plugins_dir(std::string &plugins_path)
   return true;
 }
 
+// The server may run for users without a usable home directory. Decide before
+// the logger initializes so its startup output never precedes the ready message.
+static bool is_server_command(int argc, char *argv[])
+{
+  for (int i = 1; i < argc; ++i)
+  {
+    if (argv[i][0] != '-')
+      return std::string(argv[i]) == "server";
+  }
+  return false;
+}
+
 int main(int argc, char *argv[])
 {
+  if (is_server_command(argc, argv))
+  {
+    zdata_dir::enable_fallback();
+  }
+
   const auto exec_dir = get_executable_dir(argv[0]);
   ZServer::get_instance().set_exec_dir(exec_dir);
 

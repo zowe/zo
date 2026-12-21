@@ -469,6 +469,13 @@ export class ZSshClient extends RpcClientApi implements Disposable {
             stream.stdout.on("data", this.onOutData.bind(this));
             this.mStartupOutput = "";
             Logger.getAppLogger().debug("Client is ready");
+            if (response.data?.fallbackDir) {
+                Logger.getAppLogger().warn(
+                    "Zowe Remote SSH server could not use the home directory and is storing logs and temporary files in %s. " +
+                        "Contact your system administrator to set up a home directory that you own and can write to.",
+                    response.data.fallbackDir,
+                );
+            }
             return response.data;
         }
     }

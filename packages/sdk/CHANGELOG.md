@@ -7,6 +7,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 ## Recent Changes
 
 - Added additional error handling when parsing RPC responses. [#1264](https://github.com/zowe/zo/pull/1264)
+- Added optional `fallbackDir` property to `ZSshClient.serverInfo`, set when the `zo` server could not use the home directory and is storing logs and temporary files in a temporary directory instead. The SDK also logs a warning when this happens. [#1263](https://github.com/zowe/zo/pull/1263)
 
 ## `1.2.1`
 

@@ -29,6 +29,7 @@
 #include <unistd.h>
 #include "singleton.hpp"
 #include "zlogger_metal.h"
+#include "zdata_dir.hpp"
 #include "zlog_util.hpp"
 
 typedef zlog_level_t LogLevel;
@@ -247,7 +248,7 @@ private:
   __attribute__((noinline)) void initialize_log_file(bool truncate)
   {
     m_pending_initialization = false;
-    const std::string logs_dir = zlog_util::resolve_logs_dir();
+    const std::string logs_dir = zdata_dir::logs_dir();
     if (!zlog_util::is_valid_logs_dir(logs_dir) || !zlog_util::make_dirs(logs_dir))
     {
       std::cerr << "Failed to create logs directory: " << logs_dir << std::endl;

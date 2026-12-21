@@ -23,7 +23,7 @@
 
 // Shared helpers for resolving where zo should write its log files.
 //
-// Logs are written per-user (defaulting to `~/.zowex/logs`) rather than to a
+// Logs are written per-user (see `zdata_dir::logs_dir`) rather than to a
 // location shared by all users of the binary (e.g. next to the executable),
 // so that concurrent users of a shared zo installation don't contend for
 // the same log file.
@@ -132,27 +132,6 @@ inline bool make_dirs(const std::string &path)
   }
 
   return true;
-}
-
-// Resolves the directory zo should write log files to. Honors
-// `ZO_LOGS_DIR` if set, otherwise defaults to `<home>/.zowex/logs`
-// Returns an absolute path, or an empty string if resolution fails.
-inline std::string resolve_logs_dir()
-{
-  const char *override_dir = std::getenv("ZO_LOGS_DIR");
-  if (override_dir && *override_dir)
-  {
-    return to_absolute_path(strip_trailing_slashes(std::string(override_dir)));
-  }
-
-  const std::string home = get_home_dir();
-  if (!home.empty())
-  {
-    return to_absolute_path(strip_trailing_slashes(home) + "/.zowex/logs");
-  }
-
-  // Last resort if the home directory cannot be determined
-  return to_absolute_path("logs");
 }
 
 } // namespace zlog_util

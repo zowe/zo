@@ -236,7 +236,7 @@ build-out/server_rpcio.o:
 build-out/server_rpc_server.o:
 	ln -sf ../../build-out/server/rpc_server.o $@
 
-build-out/server.builder.test.o: server/builder.test.cpp ../server/builder.cpp ../server/rpcio.hpp ../ztemp.hpp
+build-out/server.builder.test.o: server/builder.test.cpp ../server/builder.cpp ../server/rpcio.hpp ../ztemp.hpp ../zdata_dir.hpp
 	$(CXX) $(CXXFLAGS) $(CPP_LIST_FLAG) -c server/builder.test.cpp -o $@
 
 build-out/plugin.o: ../extend/plugin.cpp

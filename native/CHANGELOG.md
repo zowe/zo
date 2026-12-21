@@ -4,6 +4,10 @@ All notable changes to the native code for "zo" are documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- `c`: The `zo server` command now falls back to a private, randomly named directory under `$TMPDIR` (default `/tmp`) for logs and temporary files when the home directory is missing, not writable, or untrusted, reports it as `fallbackDir` in the ready message, and logs a warning that asks the user to contact their system administrator. [#1263](https://github.com/zowe/zo/pull/1263)
+
 ## `1.2.2`
 
 - `c`: Fixed a false "Etag mismatch" error when writing to a data set in binary mode with an etag. The etag check now reads the data set in binary mode, matching the write. [#1258](https://github.com/zowe/zo/pull/1258/)
