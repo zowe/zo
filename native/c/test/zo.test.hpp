@@ -11,5 +11,23 @@
 
 #ifndef ZO_TEST_HPP
 #define ZO_TEST_HPP
+#include <string>
+
+enum class SessionRedirect
+{
+  None,
+  Stdin,
+  Stdout
+};
+
+struct InteractiveResult
+{
+  int exit_code;
+  std::string response;
+};
+
+InteractiveResult run_interactive_session(const std::string &program, const std::string &commands,
+                                          SessionRedirect redirect = SessionRedirect::None);
+
 void zo_tests();
 #endif

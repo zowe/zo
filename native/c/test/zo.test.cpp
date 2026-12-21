@@ -9,12 +9,15 @@
  *
  */
 
+#define _UNIX03_SOURCE
 #include <cstdlib>
 #include <dirent.h>
 #include <fstream>
 #include <sstream>
 #include <unistd.h>
+#include <utility>
 #include "../zlog_util.hpp"
+#include "../zut.hpp"
 #include <string>
 #include "ztest.hpp"
 #include "ztype.h"
@@ -94,11 +97,111 @@ void expect_private_dsect_path(const std::string &path, bool directory)
 }
 } // namespace
 
+InteractiveResult run_interactive_session(const std::string &program, const std::string &commands,
+                                          SessionRedirect redirect)
+{
+  int controller = -1;
+  for (int i = 0; i < 10000; ++i)
+  {
+    char path[sizeof("/dev/ptyp0000")];
+    snprintf(path, sizeof(path), "/dev/ptyp%04d", i);
+    controller = open(path, O_RDWR | O_NOCTTY);
+    if (controller >= 0 || errno == ENOENT)
+      break;
+  }
+  ExpectWithContext(controller, strerror(errno)).ToBeGreaterThanOrEqualTo(0);
+  FileGuard controller_guard(controller, "r+");
+  Expect(grantpt(controller)).ToBe(0);
+  Expect(unlockpt(controller)).ToBe(0);
+  const char *name = ptsname(controller);
+  Expect(name).Not().ToBeNull();
+  const int terminal = open(name, O_RDWR | O_NOCTTY);
+  ExpectWithContext(terminal, strerror(errno)).ToBeGreaterThanOrEqualTo(0);
+  // Queue input before a rejected session can close the terminal.
+  if (!commands.empty())
+  {
+    const auto written = write(controller, commands.data(), commands.size());
+    if (written != static_cast<ssize_t>(commands.size()))
+      close(terminal);
+    Expect(written).ToBe(static_cast<ssize_t>(commands.size()));
+  }
+  const pid_t pid = fork();
+  if (pid == 0)
+  {
+    close(controller);
+    if (dup2(terminal, STDIN_FILENO) < 0 || dup2(terminal, STDOUT_FILENO) < 0 || dup2(terminal, STDERR_FILENO) < 0)
+      _exit(126);
+    close(terminal);
+    if (redirect != SessionRedirect::None)
+    {
+      const int target = redirect == SessionRedirect::Stdin ? STDIN_FILENO : STDOUT_FILENO;
+      const int null_fd = open("/dev/null", O_RDWR);
+      if (null_fd < 0 || dup2(null_fd, target) < 0)
+        _exit(126);
+      close(null_fd);
+    }
+    execl(program.c_str(), program.c_str(), "--it", static_cast<char *>(nullptr));
+    _exit(127);
+  }
+
+  close(terminal);
+  Expect(pid).ToBeGreaterThan(0);
+  std::string response;
+  char buffer[512];
+  ssize_t count;
+  while ((count = read(controller, buffer, sizeof(buffer))) > 0)
+    response.append(buffer, count);
+
+  int status = 0;
+  Expect(waitpid(pid, &status, 0)).ToBe(pid);
+  ExpectWithContext(WIFEXITED(status), response).ToBe(true);
+  return {WEXITSTATUS(status), std::move(response)};
+}
+
 void zo_tests()
 {
 
   describe("zo", []() -> void
   {
+    it("should show the interactive TTY requirement in root help", []() -> void
+    {
+      std::string response;
+      const int rc = execute_command_with_output(zo_command + " --help", response);
+      ExpectWithContext(rc, response).ToBe(0);
+      Expect(response).ToContain("interactive (REPL) mode (requires a TTY)");
+    });
+
+    it("should reject piped interactive commands before starting the REPL", []() -> void
+    {
+      for (const auto *options : {"--it", "--interactive", "--json --it", "--version --it"})
+      {
+        std::string response;
+        const int rc = execute_command_with_output("printf 'version\\nquit\\n' | " + zo_command + " " + options, response);
+        ExpectWithContext(rc, response).ToBe(1);
+        Expect(response).ToContain("requires a TTY");
+        Expect(response).ToContain("zo server");
+        Expect(response).ToContain("JSON-RPC");
+        Expect(response).Not().ToContain("Started");
+        Expect(response).Not().ToContain("Version:");
+        Expect(response).Not().ToContain("\x37");
+      }
+    });
+
+    it("should reject interactive mode with redirected stdin and a TTY on stdout", []() -> void
+    {
+      const auto [rc, response] = run_interactive_session(zo_command, "", SessionRedirect::Stdin);
+      ExpectWithContext(rc, response).ToBe(1);
+      Expect(response).ToContain("requires a TTY");
+      Expect(response).Not().ToContain("Started");
+    });
+
+    it("should reject interactive mode with a TTY on stdin and redirected stdout", []() -> void
+    {
+      const auto [rc, response] = run_interactive_session(zo_command, "quit\n", SessionRedirect::Stdout);
+      ExpectWithContext(rc, response).ToBe(1);
+      Expect(response).ToContain("requires a TTY");
+    });
+
     it("should list a version of the tool", []() -> void
     {
       int rc = 0;

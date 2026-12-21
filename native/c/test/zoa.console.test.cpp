@@ -11,6 +11,7 @@
 
 #include "ztest.hpp"
 #include "zutils.hpp"
+#include "zo.test.hpp"
 
 using namespace ztst;
 
@@ -154,14 +155,14 @@ void zoa_console_tests()
       // drops JSCBAUTH for the job step; a console command in the same process
       // must then fail with a TESTAUTH error even though the binary is
       // APF-authorized, while non-privileged commands keep working
-      std::string response;
-      std::string command = "printf 'console issue DTIME\\nversion\\nquit\\n' | " + zoa_command + " --it";
-      int rc = execute_command_with_output(command, response);
+      const auto [rc, response] = run_interactive_session(zoa_command, "console issue DTIME\nversion\nquit\n");
 
       ExpectWithContext(rc, response).ToBe(0);
+
       Expect(response).ToContain("Error: could not activate console:");
       Expect(response).ToContain("Not authorized");
       Expect(response).ToContain("Version:");
+      Expect(response).ToContain("...terminated");
     });
   });
 }
