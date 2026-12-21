@@ -9,8 +9,16 @@ on:
         description: Version number to publish (e.g., 1.0.0)
         required: false
         type: string
+      build-type:
+        description: Build type for the z/OS server
+        required: false
+        type: choice
+        options:
+          - release
+          - debug
+        default: release
       dry-run:
-        description: Dry run mode
+        description: Skip the version and publish steps (only applies to protected branches)
         required: false
         type: boolean
 
@@ -29,11 +37,11 @@ jobs:
           VERSION: ${{ inputs.version }}
 
   build:
-    if: ${{ github.ref_protected }}
+    if: ${{ github.ref_protected || inputs.dry-run }}
     needs: validate-version
     uses: ./.github/workflows/zos-build.yml
     with:
-      debug: ${{ github.event_name == 'schedule' }}
+      debug: ${{ github.event_name == 'schedule' || inputs.build-type == 'debug' }}
       version: ${{ inputs.version }}
     permissions:
       actions: read
@@ -43,6 +51,7 @@ jobs:
     secrets: inherit
 
   release:
+    if: ${{ github.ref_protected && inputs.build-type != 'debug' }}
     runs-on: ubuntu-latest
     needs: build
     environment:
@@ -66,6 +75,7 @@ jobs:
           node-version: lts/*
 
       - name: Setup JFrog CLI
+        if: ${{ !inputs.dry-run }}
         uses: jfrog/setup-jfrog-cli@4c2f06da03095113100534a16d58d8a252680949 # v5.3.5
         env:
           JF_ENV_1: ${{ secrets.JF_ARTIFACTORY_TOKEN }}
@@ -82,9 +92,13 @@ jobs:
 
       - name: Set Environment
         run: |
-          RUN_ID=$([ -z "$VERSION" ] && \
-            gh run list --branch=${{ github.ref }} --workflow=zos-build.yml --limit=1 --json=databaseId --jq='.[0].databaseId' || \
-            echo "${{ github.run_id }}")
+          RUN_ID=${{ github.run_id }}
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            read -r RUN_ID SERVER_SHA <<< "$(gh run list --branch=${{ github.ref_name }} --workflow=zos-build.yml --event=push --status=success --limit=1 --json=databaseId,headSha --jq='.[] | "\(.databaseId) \(.headSha)"')"
+            [ -n "$RUN_ID" ] || { echo "::error::No successful zos-build.yml run found"; exit 1; }
+            git diff --quiet "$SERVER_SHA" HEAD -- native/ ':!native/CHANGELOG.md' || \
+              { echo "::error::Latest server build ($SERVER_SHA) does not include native changes on HEAD"; exit 1; }
+          fi
           DATESTAMP=$(date +"%Y-%m-%d-%H%M%S")
           NEW_VERSION=$([ -z "$VERSION" ] && jq -r '.version' package.json || echo "$VERSION")
           NEW_VERSION_SUFFIX=$([ -z "$VERSION" ] && echo "$NEW_VERSION-$DATESTAMP" || echo "$NEW_VERSION")
