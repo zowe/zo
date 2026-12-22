@@ -3076,7 +3076,7 @@ void load_date_from_dscb(const char *date_in, std::string *date_out, bool is_exp
   day_of_year = std::min(day_of_year, is_leap ? 366 : 365);
 
   // Convert day of year to month/day
-  const int days_in_month[] = {31, is_leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  std::array<int, 12> days_in_month = {31, is_leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
   int month = 1;
   int day = day_of_year;
