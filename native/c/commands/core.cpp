@@ -14,6 +14,7 @@
 #include "../zmetal.h"
 #include "../zutm.h"
 #include <dirent.h>
+#include <unistd.h>
 #include <algorithm>
 #include <mutex>
 #include <set>
@@ -84,31 +85,14 @@ int interactive_mode(const plugin::InvocationContext &context)
 
   std::string command;
   int rc = 0;
-  int is_tty = isatty(fileno(stdin));
-
-  do
+  while (true)
   {
-    if (is_tty)
-      context.output_stream() << "\r> " << std::flush;
-
-    std::getline(context.input_stream(), command);
-
-    if (should_quit(command))
+    context.output_stream() << "\r> " << std::flush;
+    if (!std::getline(context.input_stream(), command) || should_quit(command))
       break;
 
-    // Parse and execute the command
-    ParseResult result = g_arg_parser->parse(command);
-    rc = result.exit_code;
-
-    if (!is_tty)
-    {
-      context.output_stream() << "[" << rc << "]" << std::endl;
-      // EBCDIC \x37 = ASCII \x04 = End of Transmission (Ctrl+D)
-      context.output_stream() << '\x37' << std::flush;
-      context.error_stream() << '\x37' << std::flush;
-    }
-
-  } while (!should_quit(command));
+    rc = g_arg_parser->parse(command).exit_code;
+  }
 
   context.output_stream() << "...terminated" << std::endl;
 
@@ -207,6 +191,14 @@ int handle_plugins_list(plugin::InvocationContext &context)
 int handle_command(plugin::InvocationContext &context)
 {
   const auto is_interactive = context.get<bool>("interactive", false);
+  if (is_interactive && (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)))
+  {
+    context.error_stream() << "Error: Interactive mode requires a TTY on stdin and stdout. "
+                              "For non-TTY sessions, run 'zo server' and use JSON-RPC."
+                           << std::endl;
+    return 1;
+  }
+
   if (context.get<bool>("version", false))
   {
     const auto version_rc = handle_version_simple(context);
@@ -251,16 +243,13 @@ Command &setup_root_command(char *argv[], bool include_plugin_commands)
 
   root_command.add_keyword_arg("interactive",
                                make_aliases("--interactive", "--it"),
-                               "interactive (REPL) mode", ArgType_Flag, false,
+                               "interactive (REPL) mode (requires a TTY)", ArgType_Flag, false,
                                ArgValue(false));
   root_command.add_keyword_arg("version",
                                make_aliases("--version", "-v"),
                                "display version information", ArgType_Flag, false,
                                ArgValue(false));
-  // The root handler prints help or enters the REPL, which owns stdout for its
-  // lifetime and frames each result with [rc] plus an EOT byte. Neither is a
-  // result worth wrapping -- but --json still has to parse here so that
-  // `zo --json ds list` reaches the subcommand.
+  // Leave help and the REPL uncaptured, but accept --json before a subcommand.
   root_command.disable_json_capture();
   root_command.set_handler(handle_command);
 

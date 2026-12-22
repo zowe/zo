@@ -99,10 +99,11 @@ zo ds view "$DSN" --json \
   text, not an envelope — an envelope wrapped around a help screen serves nobody.
 - **It does not wrap the root command's own output.** `zo --json ds list IBMUSER` and
   `zo ds list IBMUSER --json` are equivalent — the flag is accepted at the root and threaded
-  down to the subcommand. But `zo --json` on its own just prints help, and `zo --json --it`
-  just starts the REPL: that handler owns stdout for its lifetime and frames each result with
-  `[rc]` plus an EOT byte that a capture buffer would swallow. Inside the REPL, `--json` works
-  per line.
+  down to the subcommand. `zo --json` on its own prints help. `zo --json --it` starts the
+  REPL, where you can use `--json` on individual commands. Interactive mode (`--it` or
+  `--interactive`) requires a TTY on both stdin and stdout. For a scripted session over
+  pipes or SSH without a terminal, run `zo server` (formerly `zowex server`) and send
+  JSON-RPC requests on stdin.
 - **`zo server --json` starts the server normally.** It already writes JSON-RPC to stdout for
   the life of the process, so there is no result to wrap.
 - **`zoa` does not support it at all.** `zoa` runs APF-authorized and its console commands
