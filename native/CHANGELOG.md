@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- `c`: Fixed incorrect parsing of dates in the function `load_date_from_dscb`. (#TODO)[TODO]
+- `c`: Fixed incorrect parsing of dates in the function `load_date_from_dscb`. (#1267)[https://github.com/zowe/zo/pull/1267]
 
 ## `1.2.2`
 
