@@ -102,7 +102,7 @@ zo ds view "$DSN" --json \
   down to the subcommand. `zo --json` on its own prints help. `zo --json --it` starts the
   REPL, where you can use `--json` on individual commands. Interactive mode (`--it` or
   `--interactive`) requires a TTY on both stdin and stdout. For a scripted session over
-  pipes or SSH without a terminal, run `zo server` (formerly `zowex server`) and send
+  pipes or SSH without a terminal, run `zo server` and send
   JSON-RPC requests on stdin.
 - **`zo server --json` starts the server normally.** It already writes JSON-RPC to stdout for
   the life of the process, so there is no result to wrap.
