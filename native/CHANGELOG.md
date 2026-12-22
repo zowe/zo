@@ -4,6 +4,10 @@ All notable changes to the native code for "zo" are documented in this file.
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- `c`: Interactive mode (`--it` or `--interactive`) now requires a TTY on stdin and stdout. [#1266](https://github.com/zowe/zo/pull/1266)
+
 ## `1.2.2`
 
 - `c`: Fixed a false "Etag mismatch" error when writing to a data set in binary mode with an etag. The etag check now reads the data set in binary mode, matching the write. [#1258](https://github.com/zowe/zo/pull/1258/)
