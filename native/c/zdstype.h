@@ -64,6 +64,7 @@
 
 #define ZDS_DSORG_UNKNOWN "--" // Unknown
 #define ZDS_DSORG_PDSE "PO-E"  // Library
+#define ZDS_DSORG_HFS "HFS"    // Hierarchical file system
 #define ZDS_DSORG_VSAM "VS"    // VSAM
 #define ZDS_DSORG_PS "PS"      // Sequential
 #define ZDS_DSORG_PO "PO"      // Partitioned

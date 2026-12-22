@@ -123,6 +123,27 @@ void zo_ds_server_tests()
         execute_command_with_output(zo_command + " ds delete " + ds_name, response);
       });
 
+      it("should accept and return the listed attributes of a PDSE via RPC", [&]() -> void
+      {
+        const std::string create = make_rpc_request(
+            "createDataset",
+            "{\"dsname\":\"" + ds_name +
+                "\",\"attributes\":{\"dsorg\":\"PO-E\",\"dsntype\":\"LIBRARY\",\"recfm\":\"FB\",\"lrecl\":80,\"primary\":5,\"dirblk\":5}}");
+        write_to_server(server, create);
+        Expect(read_rpc_response(server)).ToContain("\"success\":true");
+
+        const std::string list = make_rpc_request(
+            "listDatasets", "{\"pattern\":\"" + ds_name + "\",\"exactMatch\":true,\"attributes\":true}");
+        write_to_server(server, list);
+        const std::string response = read_rpc_response(server);
+        Expect(response).ToContain("\"success\":true");
+        Expect(response).ToContain("\"name\":\"" + ds_name + "\"");
+        Expect(response).ToContain("\"dsorg\":\"PO-E\"");
+        Expect(response).ToContain("\"dsntype\":\"LIBRARY\"");
+        Expect(response).Not().ToContain("\"usedp\":");
+        Expect(response).Not().ToContain("\"usedx\":");
+      });
+
       it("should properly create a data set via RPC", [&]() -> void
       {
         int req_id;

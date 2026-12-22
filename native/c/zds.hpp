@@ -73,6 +73,9 @@ struct ZDSEntry
   // Maximum dir. blocks, Used dir. blocks, Number of members
 };
 
+// Populate a new catalog entry's detailed attributes from a format-1 or format-8 DSCB.
+void zds_decode_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry);
+
 struct DS_ATTRIBUTES
 {
   std::string alcunit;   // Allocation Unit

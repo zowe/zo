@@ -196,7 +196,7 @@ void zo_ds_tests()
         Expect(tokens[4]).ToBe("FB");
       });
 
-      it("should create a simple PDS/E data set - dsorg: PO and dsntype: LIBRARY", [&]() -> void
+      it("should list a newly created PDSE as PO-E and LIBRARY", [&]() -> void
       {
         std::string ds = _ds.back();
         _create_ds(ds, "--dsorg PO --dirblk 2 --dsntype LIBRARY");
@@ -206,15 +206,14 @@ void zo_ds_tests()
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
-        Expect(tokens[3]).ToBe("PO");
-        // DSNTYPE may be LIBRARY or PDS depending on system SMS settings
-        Expect(tokens[9] == "LIBRARY" || tokens[9] == "PDS").ToBe(true);
+        Expect(tokens[3]).ToBe("PO-E");
+        Expect(tokens[9]).ToBe("LIBRARY");
       });
 
       it("should create a data set - recfm:VB dsorg:PO", [&]() -> void
       {
         std::string ds = _ds.back();
-        _create_ds(ds, "--recfm VB --dsorg PO --dirblk 2");
+        _create_ds(ds, "--recfm VB --dsorg PO --dirblk 2 --dsntype PDS");
 
         std::string response;
 
@@ -224,6 +223,7 @@ void zo_ds_tests()
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
         Expect(tokens[3]).ToBe("PO");
         Expect(tokens[4]).ToBe("VB");
+        Expect(tokens[9]).ToBe("PDS");
       });
 
       it("should create a PS data set - recfm:VB dsorg:PS", [&]() -> void
@@ -245,7 +245,7 @@ void zo_ds_tests()
          [&]() -> void
       {
         std::string ds = _ds.back();
-        _create_ds(ds, "--dsorg PO --primary 10 --secondary 2 --lrecl 20 --blksize 10 --dirblk 5 --alcunit CYL");
+        _create_ds(ds, "--dsorg PO --dsntype PDS --primary 10 --secondary 2 --lrecl 20 --blksize 10 --dirblk 5 --alcunit CYL");
 
         std::string response;
         std::string command = zo_command + " data-set list " + ds + " -a --rfc";
@@ -288,10 +288,9 @@ void zo_ds_tests()
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
-        Expect(tokens[3]).ToBe("PO");
+        Expect(tokens[3]).ToBe("PO-E");
         Expect(tokens[4]).ToBe("VB");
-        // DSNTYPE may be LIBRARY or PDS depending on system SMS settings
-        Expect(tokens[9] == "LIBRARY" || tokens[9] == "PDS").ToBe(true);
+        Expect(tokens[9]).ToBe("LIBRARY");
         // lrecl = 32756
       });
 
@@ -342,10 +341,9 @@ void zo_ds_tests()
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
-        Expect(tokens[3]).ToBe("PO");
+        Expect(tokens[3]).ToBe("PO-E");
         Expect(tokens[4]).ToBe("FB");
-        // DSNTYPE may be LIBRARY or PDS depending on system SMS settings
-        Expect(tokens[9] == "LIBRARY" || tokens[9] == "PDS").ToBe(true);
+        Expect(tokens[9]).ToBe("LIBRARY");
         // lrecl = 80
       });
       it("should fail to create a data set if the data set already exists", [&]() -> void
@@ -394,11 +392,10 @@ void zo_ds_tests()
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
-        Expect(tokens[3]).ToBe("PO");
+        Expect(tokens[3]).ToBe("PO-E");
         Expect(tokens[4]).ToBe("U");
         Expect(tokens[5]).ToBe("0"); // lrecl
-        // DSNTYPE may be LIBRARY or PDS depending on system SMS settings
-        Expect(tokens[9] == "LIBRARY" || tokens[9] == "PDS").ToBe(true);
+        Expect(tokens[9]).ToBe("LIBRARY");
       });
       it("should fail to create a data set if the data set already exists", [&]() -> void
       {
@@ -556,10 +553,9 @@ void zo_ds_tests()
         rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         std::vector<std::string> tokens = parse_rfc_response(response, ",");
-        Expect(tokens[3]).ToBe("PO");
+        Expect(tokens[3]).ToBe("PO-E");
         Expect(tokens[4]).ToBe("VB");
-        // DSNTYPE may be LIBRARY or PDS depending on system SMS settings
-        Expect(tokens[9] == "LIBRARY" || tokens[9] == "PDS").ToBe(true);
+        Expect(tokens[9]).ToBe("LIBRARY");
         Expect(tokens[5]).ToBe("255"); // lrecl
       });
       it("should error when the data set already exists", [&]() -> void

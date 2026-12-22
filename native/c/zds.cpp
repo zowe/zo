@@ -2290,6 +2290,22 @@ int zds_create_dsn(ZDS *, const std::string &dsn, DS_ATTRIBUTES attributes, std:
     attributes.lrecl = 80; // Record Length
   }
 
+  // Clients allocating like a listed PDSE pass PO-E, but BPXWDYN requires DSORG(PO) DSNTYPE(LIBRARY).
+  std::transform(attributes.dsorg.begin(), attributes.dsorg.end(), attributes.dsorg.begin(), ::toupper);
+  std::transform(attributes.dsntype.begin(), attributes.dsntype.end(), attributes.dsntype.begin(), ::toupper);
+  if (attributes.dsorg == ZDS_DSORG_PDSE)
+  {
+    if (attributes.dsntype.empty())
+    {
+      attributes.dsorg = ZDS_DSORG_PO;
+      attributes.dsntype = ZDS_DSNTYPE_LIBRARY;
+    }
+    else if (attributes.dsntype == ZDS_DSNTYPE_LIBRARY || attributes.dsntype.rfind(ZDS_DSNTYPE_LIBRARY ",", 0) == 0)
+    {
+      attributes.dsorg = ZDS_DSORG_PO;
+    }
+  }
+
   // Required options, default to PS if not specified
   if (!attributes.dsorg.empty())
     parm += " DSORG(" + attributes.dsorg + ")";
@@ -2954,40 +2970,57 @@ ZNP_PACK_OFF
 #define DS1DSGPO_MASK 0x0200 // PO: Bit 7 is set
 #define DS1DSGU_MASK 0x0100  // Unmovable: Bit 8 is set
 #define DS1ACBM_MASK 0x0008  // VSAM: Bit 13 is set
-#define DS1PDSE_MASK 0x10    // PDSE: Bit 4 in ds1smsfg
+#define DS1PDSE_MASK 0x08    // PDSE or HFS: bit 4 in DS1SMSFG
+#define DS1PDSEX_MASK 0x02   // HFS when DS1PDSE is also set
 #define DS1ENCRP_MASK 0x04   // Encrypted: Bit 5 in ds1flag1
 #define DS1IND10_MASK 0x10   // Password protected: Bit 3 in ds1dsind
 #define DS1IND04_MASK 0x04   // With DS1IND10, password needed to write but not read: Bit 5 in ds1dsind
 
-void load_dsorg_from_dscb(const DSCBFormat1 *dscb, std::string *dsorg)
+static void load_dsorg_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
 {
-  // Bitmasks translated from binary to hex from "DFSMSdfp advanced services" PDF, Chapter 1 page 7 (PDF page 39)
+  entry.dsorg.clear();
+  entry.dsntype.clear();
+
+  // https://www.ibm.com/docs/en/zos/3.2.0?topic=types-format-1-format-8-dscbs
   if (dscb->ds1dsorg & DS1DSGPS_MASK)
   {
-    *dsorg = ZDS_DSORG_PS;
+    entry.dsorg = ZDS_DSORG_PS;
   }
   else if (dscb->ds1dsorg & DS1DSGDA_MASK)
   {
-    *dsorg = ZDS_DSORG_DA;
+    entry.dsorg = ZDS_DSORG_DA;
   }
   else if (dscb->ds1dsorg & DS1DSGPO_MASK)
   {
-    *dsorg = ZDS_DSORG_PO;
+    switch (dscb->ds1smsfg & (DS1PDSE_MASK | DS1PDSEX_MASK))
+    {
+    case 0:
+      entry.dsorg = ZDS_DSORG_PO;
+      entry.dsntype = ZDS_DSNTYPE_PDS;
+      break;
+    case DS1PDSE_MASK:
+      entry.dsorg = ZDS_DSORG_PDSE;
+      entry.dsntype = ZDS_DSNTYPE_LIBRARY;
+      return;
+    case DS1PDSE_MASK | DS1PDSEX_MASK:
+      entry.dsorg = ZDS_DSORG_HFS;
+      return;
+    }
   }
   else if (dscb->ds1dsorg & DS1ACBM_MASK)
   {
-    *dsorg = ZDS_DSORG_VSAM;
+    entry.dsorg = ZDS_DSORG_VSAM;
   }
 
   // Unmovable: Last bit of first half is set
-  if (dscb->ds1dsorg & DS1DSGU_MASK)
+  if (!entry.dsorg.empty() && (dscb->ds1dsorg & DS1DSGU_MASK))
   {
-    *dsorg += 'U';
+    entry.dsorg += 'U';
   }
 
-  if (dsorg->empty())
+  if (entry.dsorg.empty())
   {
-    *dsorg = ZDS_DSORG_UNKNOWN;
+    entry.dsorg = ZDS_DSORG_UNKNOWN;
   }
 }
 
@@ -3279,7 +3312,7 @@ void load_primary_secondary_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
 // Load attributes categorized by ISPF as General Data (dsorg, recfm, etc)
 void load_general_attrs_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
 {
-  load_dsorg_from_dscb(dscb, &entry.dsorg);
+  load_dsorg_from_dscb(dscb, entry);
 
   // Determine space unit first (needed for other calculations)
   load_spacu_from_dscb(dscb, entry);
@@ -3301,25 +3334,6 @@ void load_general_attrs_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
                     static_cast<unsigned char>(dscb->ds1blkl[1]);
     entry.lrecl = (static_cast<unsigned char>(dscb->ds1lrecl[0]) << 8) |
                   static_cast<unsigned char>(dscb->ds1lrecl[1]);
-  }
-
-  // Determine dsntype: PDS or LIBRARY (PDSE)
-  // DS1DSGPO (0x0200) in ds1dsorg indicates partitioned organization
-  bool is_partitioned = (dscb->ds1dsorg & DS1DSGPO_MASK) != 0;
-  // DS1PDSE (0x10) in ds1smsfg indicates PDSE
-  bool is_pdse = (dscb->ds1smsfg & DS1PDSE_MASK) != 0;
-
-  if (is_partitioned && is_pdse)
-  {
-    entry.dsntype = ZDS_DSNTYPE_LIBRARY;
-  }
-  else if (is_partitioned)
-  {
-    entry.dsntype = ZDS_DSNTYPE_PDS;
-  }
-  else
-  {
-    entry.dsntype = "";
   }
 
   // Check if dataset is encrypted
@@ -3393,20 +3407,17 @@ void load_alloc_attrs_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
 // Load Used Space attributes (used space percentage, used extents)
 void load_used_attrs_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
 {
-  uint8_t scal1 = static_cast<uint8_t>(dscb->ds1scalo[0]);
-  uint8_t dspac = (scal1 & 0xC0) >> 6;
-  bool use_cylinders = (dspac == 0x03);
-
-  // Check if this is a PDSE
-  bool is_pdse = (dscb->ds1smsfg & DS1PDSE_MASK) != 0;
-
-  if ((dscb->ds1dsorg & DS1DSGDA_MASK) || (dscb->ds1dsorg & DS1ACBM_MASK) || is_pdse)
+  // DS1LSTAR is undefined for BDAM, VSAM, PDSE and HFS.
+  if ((dscb->ds1dsorg & (DS1DSGDA_MASK | DS1ACBM_MASK)) || (dscb->ds1smsfg & DS1PDSE_MASK))
   {
-    // DA (Direct Access/BDAM), VSAM, or PDSE: DS1LSTAR not meaningful
     entry.usedp = -1;
     entry.usedx = -1;
     return;
   }
+
+  uint8_t scal1 = static_cast<uint8_t>(dscb->ds1scalo[0]);
+  uint8_t dspac = (scal1 & 0xC0) >> 6;
+  bool use_cylinders = (dspac == 0x03);
 
   // Parse DS1LSTAR (last used track in TTR format)
   uint8_t lstar_tt_high = static_cast<unsigned char>(dscb->ds1lstar[0]);
@@ -3509,6 +3520,14 @@ void load_date_attrs_from_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
   load_date_from_dscb(dscb->ds1refd, &entry.rdate, false);
 }
 
+void zds_decode_dscb(const DSCBFormat1 *dscb, ZDSEntry &entry)
+{
+  load_general_attrs_from_dscb(dscb, entry);
+  load_alloc_attrs_from_dscb(dscb, entry);
+  load_used_attrs_from_dscb(dscb, entry);
+  load_date_attrs_from_dscb(dscb, entry);
+}
+
 // Load storage management attributes from catalog fields
 void load_volsers_from_catalog(const unsigned char *&data, const int field_len, int &csi_offset, ZDSEntry &entry)
 {
@@ -3598,11 +3617,7 @@ void zds_get_attrs_from_dscb(ZDS *zds, ZDSEntry &entry)
 
   if (rc == RTNCD_SUCCESS)
   {
-    // Load attributes in logical order
-    load_general_attrs_from_dscb(dscb, entry);
-    load_alloc_attrs_from_dscb(dscb, entry);
-    load_used_attrs_from_dscb(dscb, entry);
-    load_date_attrs_from_dscb(dscb, entry);
+    zds_decode_dscb(dscb, entry);
   }
   else
   {

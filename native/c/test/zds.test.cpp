@@ -147,6 +147,22 @@ struct DDTestContext : DataSetTestContextBase
   }
 };
 
+static ZDSEntry decode_partitioned_dscb(uint8_t sms_flags)
+{
+  DSCBFormat1 dscb{};
+  dscb.ds1dsorg = 0x0200; // DS1DSGPO
+  dscb.ds1smsfg = sms_flags;
+  dscb.ds1scalo[0] = '\x80'; // Tracks
+  dscb.ds1noepv = 1;
+  dscb.ds1exnts[0] = 1;
+  dscb.ds1exnts[9] = 9; // One extent covering tracks 0-9
+  dscb.ds1blkl[1] = 80;
+
+  ZDSEntry entry{};
+  zds_decode_dscb(&dscb, entry);
+  return entry;
+}
+
 void zds_tests()
 {
   std::vector<std::string> created_dsns;
@@ -172,6 +188,93 @@ void zds_tests()
 
     describe("list", [&]() -> void
     {
+      it("should report PO-E and LIBRARY for a PDSE without using DS1LSTAR", []() -> void
+      {
+        for (uint8_t flags : {0x08, 0x98})
+        {
+          const auto entry = decode_partitioned_dscb(flags);
+          Expect(entry.dsorg).ToBe("PO-E");
+          Expect(entry.dsntype).ToBe("LIBRARY");
+          Expect(entry.usedp).ToBe(-1);
+          Expect(entry.usedx).ToBe(-1);
+        }
+      });
+
+      it("should report PO and PDS even when DS1CRSDB is set", []() -> void
+      {
+        for (uint8_t flags : {0x00, 0x10})
+        {
+          const auto entry = decode_partitioned_dscb(flags);
+          Expect(entry.dsorg).ToBe("PO");
+          Expect(entry.dsntype).ToBe("PDS");
+          Expect(entry.usedp).ToBe(10);
+          Expect(entry.usedx).ToBe(1);
+        }
+      });
+
+      it("should distinguish HFS from a PDSE when DS1PDSEX is set", []() -> void
+      {
+        const auto entry = decode_partitioned_dscb(0x0A);
+        Expect(entry.dsorg).ToBe("HFS");
+        Expect(entry.dsntype.empty()).ToBe(true);
+        Expect(entry.usedp).ToBe(-1);
+        Expect(entry.usedx).ToBe(-1);
+      });
+
+      it("should report unknown dsorg for invalid DS1PDSEX without DS1PDSE", []() -> void
+      {
+        DSCBFormat1 dscb{};
+        dscb.ds1dsorg = 0x0300; // DS1DSGPO | DS1DSGU
+        dscb.ds1smsfg = 0x02;   // DS1PDSEX without DS1PDSE (invalid)
+
+        ZDSEntry entry{};
+        entry.dsorg = "PO";
+        entry.dsntype = "PDS";
+        zds_decode_dscb(&dscb, entry);
+        Expect(entry.dsorg).ToBe("--");
+        Expect(entry.dsntype.empty()).ToBe(true);
+      });
+
+      it("should list a PDSE as PO-E and LIBRARY after writing a member and accept PO-E on create", [&]() -> void
+      {
+        ZDS zds = {0};
+        DS_ATTRIBUTES attr{};
+        attr.dsorg = "po-e";
+        attr.recfm = "FB";
+        attr.lrecl = 80;
+        attr.blksize = 6160;
+        attr.alcunit = "TRK";
+        attr.primary = 5;
+        attr.dirblk = 5;
+        std::string dsname = get_random_ds(3);
+        created_dsns.push_back(dsname);
+        create_dsn_with_attrs(&zds, dsname, attr, "PDSE");
+
+        ZDS write_zds = {0};
+        std::string content = "hello pdse";
+        int rc = zds_write(ZDSWriteOpts{.zds = &write_zds, .dsname = dsname + "(MEM1)"}, content);
+        ExpectWithContext(rc, write_zds.diag.e_msg).ToBe(0);
+
+        std::vector<ZDSEntry> entries;
+        rc = zds_list_data_sets(&zds, dsname, entries, true);
+        ExpectWithContext(rc, zds.diag.e_msg).ToBe(0);
+        Expect(entries.size()).ToBe(1);
+        Expect(entries[0].dsorg).ToBe("PO-E");
+        Expect(entries[0].dsntype).ToBe("LIBRARY");
+        Expect(entries[0].usedp).ToBe(-1);
+        Expect(entries[0].usedx).ToBe(-1);
+
+        // Conflicting dsorg=PO-E with dsntype=PDS must not silently create a PDS
+        DS_ATTRIBUTES bad_attr = attr;
+        bad_attr.dsorg = "PO-E";
+        bad_attr.dsntype = "PDS";
+        std::string bad_dsn = get_random_ds(3);
+        created_dsns.push_back(bad_dsn);
+        std::string resp;
+        rc = zds_create_dsn(&zds, bad_dsn, bad_attr, resp);
+        ExpectWithContext(rc, resp).Not().ToBe(0);
+      });
+
       it("should list data sets with a given DSN", []() -> void
       {
         int rc = 0;
@@ -225,6 +328,7 @@ void zds_tests()
         ZDS zds = {0};
         DS_ATTRIBUTES attr{};
         attr.dsorg = "PO";
+        attr.dsntype = "PDS";
         attr.recfm = "FB";
         attr.lrecl = 80;
         attr.blksize = 6160;
