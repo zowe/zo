@@ -6,7 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
-- `c`: Fixed incorrect parsing of dates in the function `load_date_from_dscb`. (#1267)[https://github.com/zowe/zo/pull/1267]
+- `c`: Fixed incorrect parsing of dates in the function `load_date_from_dscb`. [#1267](https://github.com/zowe/zo/pull/1267)
 - `c`: Interactive mode (`--it` or `--interactive`) now requires a TTY on stdin and stdout. [#1266](https://github.com/zowe/zo/pull/1266)
 
 ## `1.2.2`
