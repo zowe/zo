@@ -3040,16 +3040,17 @@ void load_recfm_from_dscb(const DSCBFormat1 *dscb, std::string *recfm)
   }
 }
 
-void load_date_from_dscb(const char *date_in, std::string *date_out, bool is_expiration_date = false)
+void load_date_from_dscb(const char *date_in, std::string *date_out, bool is_expiration_date)
 {
   // Date is in 'YDD' format (3 bytes): Year offset and day of year
-  // If all zeros, date is not maintained
+  // If all zeros, date is not maintained. We'll also treat a non zero year with
+  // both day bytes as 0 as not maintained to avoid returning an invalid "january zeroth" date.
   unsigned char year_offset = static_cast<unsigned char>(date_in[0]);
   unsigned char day_high = static_cast<unsigned char>(date_in[1]);
   unsigned char day_low = static_cast<unsigned char>(date_in[2]);
 
   // Check if date is zero (not maintained)
-  if (year_offset == 0 && day_high == 0 && day_low == 0)
+  if (day_high == 0 && day_low == 0)
   {
     *date_out = "";
     return;
@@ -3058,33 +3059,31 @@ void load_date_from_dscb(const char *date_in, std::string *date_out, bool is_exp
   // Parse year: add 1900 to the year offset
   int year = 1900 + year_offset;
 
+  // Check for leap year
+  bool is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
   // Parse day of year from 2-byte value (big-endian)
   int day_of_year = (day_high << 8) | day_low;
 
   // Check for sentinel date 1999/12/31 (year_offset=99, day=365)
   // This is used to indicate "no expiration" for expiration dates only
+  // Check the sentinel date before clamping to the expected maximum with std::min,
+  // so that clamping doesn't produce the sentinel date.
   if (is_expiration_date && year == 1999 && day_of_year == 365)
   {
     *date_out = "";
     return;
   }
+  day_of_year = std::min(day_of_year, is_leap ? 366 : 365);
 
   // Convert day of year to month/day
-  static const int days_in_month[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-
-  // Check for leap year
-  bool is_leap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0);
+  std::array<int, 12> days_in_month = {31, is_leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
 
   int month = 1;
   int day = day_of_year;
 
   for (int i = 0; i < 12 && day > days_in_month[i]; i++)
   {
-    int days_this_month = days_in_month[i];
-    if (i == 1 && is_leap) // February in leap year
-      days_this_month = 29;
-
-    day -= days_this_month;
+    day -= days_in_month[i];
     month++;
   }
 

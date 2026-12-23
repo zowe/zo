@@ -3207,5 +3207,76 @@ void zds_tests()
         Expect(result).ToBe(true);
       });
     });
+
+    describe("load_date_from_dscb", [&]() -> void
+    {
+      it("should clamp dates exceeding 366 days a year to 366 (leap year)", []() -> void
+      {
+        char date_in[3] = {124, 99, 99};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("2024/12/31");
+      });
+      it("should clamp dates exceeding 365 days a year to 365 (non leap year)", []() -> void
+      {
+        char date_in[3] = {123, 175, 255};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("2023/12/31");
+      });
+      it("should handle a valid date", []() -> void
+      {
+        char date_in[3] = {64, 0, 136};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("1964/05/15");
+      });
+
+      it("should return a blank string if all fields are 0", []() -> void
+      {
+        char date_in[3] = {0, 0, 0};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("");
+      });
+      it("should return a blank string if year is nonzero but both day bytes are 0", []() -> void
+      {
+        char date_in[3] = {120, 0, 0};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("");
+      });
+      it("should return a blank string if the special 'no expiration' date is passed with is_expiration_date=true", []() -> void
+      {
+        char date_in[3] = {99, 1, 109};
+        std::string output;
+        load_date_from_dscb(date_in, &output, true);
+        Expect(output).ToBe("");
+      });
+
+      it("should return the formatted date if the special 'no expiration' date is passed but is_expiration_date=false", []() -> void
+      {
+        char date_in[3] = {99, 1, 109};
+        std::string output;
+        load_date_from_dscb(date_in, &output, false);
+        Expect(output).ToBe("1999/12/31");
+      });
+
+      it("should correctly parse february 29th on a leap year", []() -> void
+      {
+        char date_in[3] = {112, 0, 60};
+        std::string output;
+        load_date_from_dscb(date_in, &output, true);
+        Expect(output).ToBe("2012/02/29");
+      });
+
+      it("should correctly parse march 1st on a non-leap year", []() -> void
+      {
+        char date_in[3] = {113, 0, 60};
+        std::string output;
+        load_date_from_dscb(date_in, &output, true);
+        Expect(output).ToBe("2013/03/01");
+      });
+    });
   });
 }
