@@ -14,8 +14,10 @@ import { artifacts, packageCommand } from "./artifacts";
 import { build } from "./build";
 import { chdsect } from "./chdsect";
 import { clean, deleteCommand } from "./clean";
+import { doctor } from "./doctor";
 import { examples } from "./examples";
 import { imports } from "./imports";
+import { init } from "./init";
 import { make } from "./make";
 import { python } from "./python";
 import { swig } from "./swig";
@@ -25,6 +27,8 @@ import { watch } from "./watch";
 
 /** Every command, in the order that `zdev --help` lists them. */
 export const commands: Registerable[] = [
+    init,
+    doctor,
     sync,
     build,
     test,
