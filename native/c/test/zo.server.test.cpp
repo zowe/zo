@@ -23,6 +23,7 @@
 #include "zutils.hpp"
 #include "../ztype.h"
 #include "../commands/server.hpp"
+#include "../zdata_dir.hpp"
 #include "zo.server.test.hpp"
 
 using namespace ztst;
@@ -245,7 +246,7 @@ void zo_server_tests()
       for (bool missing : {true, false})
       {
         char test_dir[] = "/tmp/zo_fallback_test_XXXXXX";
-        Expect(mkdtemp(test_dir) != nullptr).ToBe(true);
+        Expect(zdata_dir::make_temp_dir(test_dir) != nullptr).ToBe(true);
         char resolved_dir[PATH_MAX];
         Expect(realpath(test_dir, resolved_dir) != nullptr).ToBe(true);
         const std::string home = std::string(resolved_dir) + "/home";

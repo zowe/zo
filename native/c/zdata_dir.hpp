@@ -15,6 +15,8 @@
 #include "zlog_util.hpp"
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <limits.h>
 #include <mutex>
 #include <stdexcept>
@@ -25,9 +27,70 @@
 // Resolves the per-user base directory for zo state (logs and temporary files).
 // Normally `<home>/.zowex`. When fallback is enabled (server mode) and the home
 // directory is missing, unwritable, or untrusted, a private directory created by
-// mkdtemp under `$TMPDIR` (default `/tmp`) is used for the rest of the process.
+// make_temp_dir under `$TMPDIR` (default `/tmp`) is used for the rest of the process.
 namespace zdata_dir
 {
+// Same contract as POSIX mkdtemp, which the z/OS runtime does not provide: replaces the
+// trailing "XXXXXX" in `tmpl` with random characters and creates that directory with mode
+// 0700. Returns `tmpl`, or nullptr with errno set (EINVAL for a bad template, EEXIST if every
+// attempt collided). mkdir creates atomically and never reuses an existing entry, including a
+// symlink, so a planted or colliding name only causes another attempt.
+inline char *make_temp_dir(char *tmpl)
+{
+  static constexpr char CHARS[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+  constexpr unsigned NUM_CHARS = sizeof(CHARS) - 1;
+  constexpr unsigned REJECT_FROM = 256 - 256 % NUM_CHARS; // Keeps the character choice unbiased
+  constexpr size_t SUFFIX_LEN = 6;
+  constexpr int MAX_ATTEMPTS = NUM_CHARS * NUM_CHARS * NUM_CHARS; // glibc's TMP_MAX
+
+  const size_t len = std::strlen(tmpl);
+  if (len < SUFFIX_LEN || std::strcmp(tmpl + len - SUFFIX_LEN, "XXXXXX") != 0)
+  {
+    errno = EINVAL;
+    return nullptr;
+  }
+  char *suffix = tmpl + len - SUFFIX_LEN;
+  const int fd = open("/dev/urandom", O_RDONLY);
+  if (fd < 0)
+  {
+    return nullptr;
+  }
+  for (int attempt = 0; attempt < MAX_ATTEMPTS; ++attempt)
+  {
+    for (size_t i = 0; i < SUFFIX_LEN;)
+    {
+      unsigned char byte;
+      const ssize_t n = read(fd, &byte, 1);
+      if (n < 0 && errno == EINTR)
+        continue;
+      if (n != 1)
+      {
+        const int err = n < 0 ? errno : EIO;
+        close(fd);
+        errno = err;
+        return nullptr;
+      }
+      if (byte < REJECT_FROM)
+        suffix[i++] = CHARS[byte % NUM_CHARS];
+    }
+    if (mkdir(tmpl, 0700) == 0)
+    {
+      close(fd);
+      return tmpl;
+    }
+    if (errno != EEXIST)
+    {
+      const int err = errno;
+      close(fd);
+      errno = err;
+      return nullptr;
+    }
+  }
+  close(fd);
+  errno = EEXIST;
+  return nullptr;
+}
+
 namespace detail
 {
 struct State
@@ -104,7 +167,7 @@ inline std::string create_fallback_base()
     throw std::runtime_error("Temporary directory is missing or untrusted: " + tmp);
   }
   std::string path = zlog_util::strip_trailing_slashes(resolved) + "/zowex_" + std::to_string(geteuid()) + "_XXXXXX";
-  if (mkdtemp(path.data()) == nullptr)
+  if (make_temp_dir(path.data()) == nullptr)
   {
     throw std::runtime_error("Failed to create fallback directory in " + tmp + ", errno: " + std::to_string(errno));
   }
