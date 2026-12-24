@@ -5,7 +5,7 @@ Demonstrates z/OS SSH communication with EBCDIC to ASCII conversion.
 ## Deploy & Build
 
 ```bash
-npx tsx examples/deploy.ts <ssh-profile> <deploy-dir> pong-server
+npx zdev examples pong-server
 ```
 
 ## Client

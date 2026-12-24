@@ -248,6 +248,21 @@ describe("build and test", () => {
     });
 });
 
+describe("examples", () => {
+    it("deploys and builds the selected example", async () => {
+        write(path.join(paths.root, "examples/jsonrpc-ssh/server.cpp"));
+        write(path.join(paths.root, "examples/jsonrpc-ssh/client.ts"));
+        write(native("c/zjson.hpp"));
+        for (const dir of ["build", "build/examples", "build/examples/jsonrpc-ssh"]) zos.dirs.add(dir);
+        await main(["examples", "jsonrpc-ssh"]);
+        expect(zos.list("build/examples/jsonrpc-ssh")).toEqual(["server.cpp", "zjson.hpp"]);
+        expect(zos.scripts.at(-1)).toContain(
+            "cd ./build/examples/jsonrpc-ssh && ibm-clang++64 -std=c++17 -o server server.cpp",
+        );
+        await expect(main(["examples", "nope"])).rejects.toThrow("Invalid values");
+    });
+});
+
 describe("watch", () => {
     it("uploads and builds each change until the connection closes", async () => {
         await main(["sync"]);

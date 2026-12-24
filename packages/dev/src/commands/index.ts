@@ -14,6 +14,7 @@ import { artifacts, packageCommand } from "./artifacts";
 import { build } from "./build";
 import { chdsect } from "./chdsect";
 import { clean, deleteCommand } from "./clean";
+import { examples } from "./examples";
 import { imports } from "./imports";
 import { make } from "./make";
 import { python } from "./python";
@@ -35,6 +36,7 @@ export const commands: Registerable[] = [
     packageCommand,
     imports,
     chdsect,
+    examples,
     python,
     swig,
 ];

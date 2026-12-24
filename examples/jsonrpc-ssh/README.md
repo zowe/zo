@@ -16,7 +16,7 @@ sequenceDiagram
 Upload the example to z/OS and build with `make`:
 
 ```bash
-npx tsx examples/deploy.ts <ssh-profile> <deploy-dir> jsonrpc-ssh
+npx zdev examples jsonrpc-ssh
 ```
 
 ## Client
