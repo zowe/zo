@@ -10,6 +10,25 @@
  */
 
 import type { Registerable } from "../command";
+import { artifacts, packageCommand } from "./artifacts";
+import { build } from "./build";
+import { clean, deleteCommand } from "./clean";
+import { imports } from "./imports";
+import { make } from "./make";
+import { sync } from "./sync";
+import { test } from "./test";
+import { watch } from "./watch";
 
 /** Every command, in the order that `zdev --help` lists them. */
-export const commands: Registerable[] = [];
+export const commands: Registerable[] = [
+    sync,
+    build,
+    test,
+    watch,
+    make,
+    clean,
+    deleteCommand,
+    artifacts,
+    packageCommand,
+    imports,
+];
