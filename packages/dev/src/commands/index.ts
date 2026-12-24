@@ -12,9 +12,12 @@
 import type { Registerable } from "../command";
 import { artifacts, packageCommand } from "./artifacts";
 import { build } from "./build";
+import { chdsect } from "./chdsect";
 import { clean, deleteCommand } from "./clean";
 import { imports } from "./imports";
 import { make } from "./make";
+import { python } from "./python";
+import { swig } from "./swig";
 import { sync } from "./sync";
 import { test } from "./test";
 import { watch } from "./watch";
@@ -31,4 +34,7 @@ export const commands: Registerable[] = [
     artifacts,
     packageCommand,
     imports,
+    chdsect,
+    python,
+    swig,
 ];
