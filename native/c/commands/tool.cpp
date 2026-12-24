@@ -20,11 +20,9 @@
 #include "ihaascb.h"
 #include "ihaassb.h"
 #include "iazjsab.h"
-#include <unistd.h>
-#include <map>
-#include <climits>
 #include <cstring>
-#include "../zdbg.h"
+#include <map>
+#include <unistd.h>
 
 using namespace parser;
 using namespace commands::common;
@@ -580,6 +578,58 @@ int handle_tool_run(InvocationContext &context)
   return rc;
 }
 
+int handle_tool_idcams(InvocationContext &context)
+{
+  std::string statements = context.get<std::string>("control-statements", "");
+  std::string idcams_output = "";
+  std::string idcams_error = "";
+  std::string formatted_statements = "";
+  std::istringstream statements_stream(statements);
+  std::string line;
+  // idcams starts reading each line at index 1, so if the user hasn't prepended any
+  // lines with a space, add one.
+  while (std::getline(statements_stream, line))
+  {
+    zut_rtrim(line, "\r ");
+    bool space_added = false;
+    if (line[0] != ' ')
+    {
+      formatted_statements += ' ';
+      space_added = true;
+    }
+    if (line.length() > (space_added ? 71 : 72))
+    {
+      context.error_stream() << "Error: The line '" << line << "' contains greater than 72 characters, and will be truncated when read by IDCAMS." << std::endl
+                             << "Re-format your control statements to fit within 72 characters per line." << std::endl;
+      return RTNCD_FAILURE;
+    }
+    formatted_statements += line + "\n";
+  }
+  int rc = zds_idcams(formatted_statements, idcams_output, idcams_error);
+  if (rc == 4)
+  {
+    ZLOG_WARN("handle_tool_idcams warning: %s\n%s", idcams_output.c_str(), idcams_error.c_str());
+    context.error_stream() << "Warning: IDCAMS returned RC=4." << std::endl
+                           << idcams_error << std::endl;
+    context.output_stream() << idcams_output << std::endl;
+    return RTNCD_WARNING;
+  }
+  else if (rc != 0)
+  {
+    ZLOG_ERROR("Error running IDCAMS: %s\n%s", idcams_output.c_str(), idcams_error.c_str());
+    context.error_stream() << "IDCAMS failed. IDCAMS output:\n"
+                           << idcams_output << std::endl
+                           << idcams_error << std::endl;
+    return RTNCD_FAILURE;
+  }
+  if (!idcams_error.empty())
+  {
+    ZLOG_WARN("zds_idcams returned RC 0 but idcams error was non-empty: %s", idcams_error.c_str());
+  }
+  context.output_stream() << idcams_output << std::endl;
+  return rc;
+}
+
 void register_commands(parser::Command &root_command)
 {
   auto tool_cmd = command_ptr(new Command("tool", "tool operations"));
@@ -635,6 +685,15 @@ void register_commands(parser::Command &root_command)
   tool_amblist_cmd->set_handler(handle_tool_amblist);
   tool_cmd->add_command(tool_amblist_cmd);
 
+  // Idcams subcommand
+  auto tool_idcams_cmd = command_ptr(new Command("idcams", "invoke idcams"));
+  tool_idcams_cmd->add_keyword_arg("control-statements",
+                                   make_aliases("--control-statements", "--cs"),
+                                   "idcams control statements, e.g. DEFINE ALIAS",
+                                   ArgType_Single, true);
+  tool_idcams_cmd->set_handler(handle_tool_idcams);
+  tool_cmd->add_command(tool_idcams_cmd);
+
   // Run subcommand
   auto tool_run_cmd = command_ptr(new Command("run", "run a program"));
   tool_run_cmd->add_positional_arg("program", "name of program to run", ArgType_Single, true);
@@ -656,4 +715,5 @@ void register_commands(parser::Command &root_command)
 
   root_command.add_command(tool_cmd);
 }
+
 } // namespace tool

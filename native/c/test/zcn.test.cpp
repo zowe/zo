@@ -9,8 +9,6 @@
  *
  */
 
-#include <iostream>
-#include <stdexcept>
 #include <unistd.h>
 
 #include "ztest.hpp"
