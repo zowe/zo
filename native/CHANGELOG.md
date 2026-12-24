@@ -6,6 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
+- `dev`: Added the `zdev` command for building and testing native code on z/OS, replacing `scripts/buildTools.ts`. The `z:*` npm scripts still work but require running `npm install` again. [#1270](https://github.com/zowe/zo/pull/1270)
 - `c`: Fixed incorrect parsing of dates in the function `load_date_from_dscb`. [#1267](https://github.com/zowe/zo/pull/1267)
 - `c`: Interactive mode (`--it` or `--interactive`) now requires a TTY on stdin and stdout. [#1266](https://github.com/zowe/zo/pull/1266)
 
