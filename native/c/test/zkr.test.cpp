@@ -79,7 +79,7 @@ ZKRCertInfo zkr_mk_cert(const std::string &label, const std::string &usage)
 }
 
 // Read an env var that may arrive either under its own name or with the ZNP_
-// prefix (buildTools.ts forwards local ZNP_* variables to the remote runner
+// prefix (`zdev test` forwards local ZNP_* variables to the remote runner
 // verbatim, prefix included).
 std::string zkr_env(const char *name, const char *znp_name)
 {

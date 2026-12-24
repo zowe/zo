@@ -17,7 +17,7 @@
     "package": "npm run package --workspaces --if-present",
     "prepare": "husky",
     "test": "npm run test --workspaces --if-present",
-    "tools": "tsx scripts/buildTools.ts",
+    "tools": "tsx packages/dev/src/legacy.ts",
     "version:bump": "tsx scripts/bumpVersion.ts",
     "watch": "npm run watch --workspaces --if-present",
     "watch:all": "concurrently \"npm run z:watch\" \"npm run watch\"",
