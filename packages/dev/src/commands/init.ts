@@ -103,9 +103,16 @@ export const init = defineCommand({
         const answers =
             sshProfile && deployDir ? { sshProfile, deployDir } : await askQuestions({ sshProfile, deployDir });
         const template = fs.readFileSync(path.join(REPO_ROOT, "config.example.yaml"), "utf-8");
-        fs.writeFileSync(CONFIG_PATH, renderConfig(template, answers));
-        // The file can hold connection details, so keep it private to the user.
-        fs.chmodSync(CONFIG_PATH, 0o600);
+        const content = renderConfig(template, answers);
+        // "wx" fails if the file was created while the questions were being answered.
+        const file = fs.openSync(CONFIG_PATH, args.force ? "w" : "wx");
+        try {
+            // The file can hold connection details, so keep it private to the user.
+            fs.fchmodSync(file, 0o600);
+            fs.writeFileSync(file, content);
+        } finally {
+            fs.closeSync(file);
+        }
         console.log("\nCreated config.yaml. Run `npx zdev doctor` to check the build environment.");
     },
 });

@@ -38,8 +38,11 @@ describe("sh", () => {
 
     it("expands arrays into words and drops missing values", () => {
         expect(sh`make ${["-DX=1", "a b", undefined]}`).toBe("make -DX=1 'a b'");
-        expect(sh`run ${undefined}${null}`).toBe("run ");
         expect(sh`make ${[]}`).toBe("make ");
+    });
+
+    it.each([undefined, null])("treats %s as empty", (value) => {
+        expect(sh`run ${value}`).toBe("run ");
     });
 
     it("inserts raw text unchanged", () => {

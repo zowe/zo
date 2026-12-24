@@ -44,14 +44,14 @@ For tab completion, add the output of `zdev completion` to your shell profile.
 
 `args` is typed from `positionals` and `options`. `remote` is the z/OS system from `config.yaml`. It connects the first time you use it and closes by itself, so a command that never uses it works offline.
 
-| Method                     | Purpose                                                                             |
-| -------------------------- | ----------------------------------------------------------------------------------- |
-| `remote.run(command)`      | Run a shell command and return its output. Runs `preBuildCmd` first.                |
-| `remote.make(targets)`     | Run `make` with the flags for the current build type.                               |
-| `remote.sync()`            | Upload local changes in the `native` folder.                                        |
-| `remote.fetch(files, { to })` | Download files, converting them from EBCDIC unless `binary` is set.              |
-| `remote.sftp(action)`      | Use an SFTP session directly.                                                       |
-| `remote.dirs`              | Paths inside the deploy directory.                                                  |
+| Method                        | Purpose                                                              |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `remote.run(command)`         | Run a shell command and return its output. Runs `preBuildCmd` first. |
+| `remote.make(targets)`        | Run `make` with the flags for the current build type.                |
+| `remote.sync()`               | Upload local changes in the `native` folder.                         |
+| `remote.fetch(files, { to })` | Download files, converting them from EBCDIC unless `binary` is set.  |
+| `remote.sftp(action)`         | Use an SFTP session directly.                                        |
+| `remote.dirs`                 | Paths inside the deploy directory.                                   |
 
 Commands that fail reject with the remote output, so there is usually nothing to catch.
 

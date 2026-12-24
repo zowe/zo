@@ -106,19 +106,19 @@ The SDK package contains both TypeScript client code and the native z/OS server 
 
 `zdev` is this repository's tool for building and testing on z/OS. `npm install` links it, so you can run it with `npx`. Run `npx zdev --help` to list its commands, or `npx zdev <command> --help` for details of one. To type just `zdev` from any directory, run `npm install -g ./packages/dev`.
 
-| Command             | Description                                                                    |
-| ------------------- | ------------------------------------------------------------------------------ |
-| `zdev init`         | Create `config.yaml`                                                           |
-| `zdev doctor`       | Check that z/OS is ready to build                                              |
-| `zdev sync [paths]` | Upload changes in the `native` directory <sup>1</sup>                          |
-| `zdev build`        | Upload changes and build the native binaries                                   |
-| `zdev test [name]`  | Upload changes, build, and run the native tests                                |
-| `zdev watch`        | Upload and build whenever a file changes; add `--test` to test <sup>2</sup>    |
-| `zdev make [target]`| Run Make targets without uploading                                             |
-| `zdev artifacts`    | Download native binaries for the client packages to bundle                     |
-| `zdev package`      | Same as `artifacts`, and also create a server PAX in the `dist` directory      |
-| `zdev clean`        | Remove build output                                                            |
-| `zdev delete`       | Delete the deploy directory                                                    |
+| Command              | Description                                                                 |
+| -------------------- | --------------------------------------------------------------------------- |
+| `zdev init`          | Create `config.yaml`                                                        |
+| `zdev doctor`        | Check that z/OS is ready to build                                           |
+| `zdev sync [paths]`  | Upload changes in the `native` directory <sup>1</sup>                       |
+| `zdev build`         | Upload changes and build the native binaries                                |
+| `zdev test [name]`   | Upload changes, build, and run the native tests                             |
+| `zdev watch`         | Upload and build whenever a file changes; add `--test` to test <sup>2</sup> |
+| `zdev make [target]` | Run Make targets without uploading                                          |
+| `zdev artifacts`     | Download native binaries for the client packages to bundle                  |
+| `zdev package`       | Same as `artifacts`, and also create a server PAX in the `dist` directory   |
+| `zdev clean`         | Remove build output                                                         |
+| `zdev delete`        | Delete the deploy directory                                                 |
 
 1. Only files changed since your last upload to that host are sent. Use `--force` to send everything, for example after switching to another `deployDir` on the same host.
 2. To watch server and client code at the same time: `npm run watch:all`

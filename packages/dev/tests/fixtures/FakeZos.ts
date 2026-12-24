@@ -69,7 +69,7 @@ export class FakeZos {
         return [...this.files.keys()]
             .filter((file) => file.startsWith(`${dir}/`))
             .map((file) => file.slice(dir.length + 1))
-            .sort();
+            .sort((a, b) => a.localeCompare(b));
     }
 
     private handleClient(client: Connection) {
@@ -129,7 +129,7 @@ export class FakeZos {
         };
         sftp.on("OPEN", (id, name, flags) => {
             const file = resolve(name);
-            if (flags & OPEN_MODE.WRITE) {
+            if ((flags & OPEN_MODE.WRITE) !== 0) {
                 if (this.locked.has(file) || !this.dirs.has(path.posix.dirname(file))) {
                     sftp.status(id, STATUS_CODE.NO_SUCH_FILE);
                     return;
