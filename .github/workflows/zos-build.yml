@@ -9,6 +9,7 @@ on:
       - "native/**"
       - "package.json"
       - "package-lock.json"
+      - "packages/dev/**"
       - "scripts/buildTools.ts"
   push:
     branches:
@@ -99,7 +100,7 @@ jobs:
           EOF
 
       - name: Install Dependencies
-        run: npm ci --workspaces=false
+        run: npm ci --workspace=packages/dev --include-workspace-root
 
       - name: Set Build Version
         if: ${{ inputs.version }}
@@ -250,7 +251,7 @@ jobs:
 
       - name: Install Dependencies
         if: ${{ steps.python.outputs.build == 'true' }}
-        run: npm ci --workspaces=false
+        run: npm ci --workspace=packages/dev --include-workspace-root
 
       - name: Set Build Version
         if: ${{ steps.python.outputs.build == 'true' && inputs.version }}
