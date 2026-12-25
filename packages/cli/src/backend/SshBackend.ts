@@ -76,7 +76,7 @@ export default class SshBackend {
             for (const option of ["volume", "recall"] as const) {
                 if (options[option] != null) {
                     throw new ImperativeError({
-                        msg: `The SSH backend does not support --${option} for listing data sets.`,
+                        msg: `The SSH backend does not support the "${option}" option for listing data sets.`,
                         errorCode: "BACKEND_OPTION_NOT_SUPPORTED",
                     });
                 }
