@@ -17,22 +17,44 @@ export interface IBackendOptions {
     profileName?: string;
 }
 
-export interface IListOptions {
-    attributes?: boolean;
-    maxLength?: number;
-    start?: string;
+export interface IZosFilesOptions {
     responseTimeout?: number;
-    volume?: string;
-    recall?: string;
     tsoAccount?: string;
     tsoProcedure?: string;
 }
 
+export interface IListOptions extends IZosFilesOptions {
+    attributes?: boolean;
+    maxLength?: number;
+    pattern?: string;
+    start?: string;
+    volume?: string;
+    recall?: string;
+}
+
+export interface IUssListOptions extends IZosFilesOptions {
+    maxLength?: number;
+    group?: string | number;
+    user?: string | number;
+    name?: string;
+    size?: string | number;
+    mtime?: string | number;
+    perm?: string;
+    type?: string;
+    depth?: number;
+    filesys?: boolean;
+    symlinks?: boolean;
+}
+
 export interface IZosFilesResponse {
     success: boolean;
-    commandResponse: null;
+    commandResponse: string | null;
+    apiResponse?: unknown;
+}
+
+export interface IZosFilesListResponse extends IZosFilesResponse {
     apiResponse: {
-        items: Record<string, string>[];
+        items: Record<string, unknown>[];
         returnedRows: number;
     };
 }

@@ -10,13 +10,26 @@
  */
 
 import { ImperativeError, Logger } from "@zowe/imperative";
-import type { Dataset, ZSshClient } from "@zowe/zowex-for-zowe-sdk";
+import type { Dataset, DsMember, UssItem, ZSshClient } from "@zowe/zowex-for-zowe-sdk";
 import { translateCliError } from "../CliErrorUtils";
 import { SshConnection } from "../SshConnection";
-import type { IBackendOptions, IListOptions, IZosFilesResponse } from "./types";
+import type {
+    IBackendOptions,
+    IListOptions,
+    IUssListOptions,
+    IZosFilesListResponse,
+    IZosFilesOptions,
+    IZosFilesResponse,
+} from "./types";
 
 // The server returns only 1000 data sets unless a limit is given. z/OSMF returns all of them.
 const NO_LIMIT = 2 ** 31 - 1;
+
+// The server reserves memory for as many members as it is asked for, so fetch more only when there are more.
+const MEMBER_PAGE_SIZE = 5000;
+
+// Messages that the server returns only when the requested item does not exist.
+const notFoundMessages = [/EDC5049I/, /IDC3012I/, /^\s*Path '.*' does not exist/m];
 
 // Adapted from Zowe Explorer's SshMvsApi.dataSet (EPL-2.0).
 const attributeNames: Record<string, string> = {
@@ -47,6 +60,33 @@ function mapDataset(dataset: Dataset, attributes?: boolean): Record<string, stri
     return item;
 }
 
+function mapMember({ name, mtime, ...attributes }: DsMember, includeAttributes?: boolean): Record<string, unknown> {
+    if (!includeAttributes) return { member: name };
+    // z/OSMF returns the seconds separately from the hours and minutes.
+    const [, time, seconds] = /^(\d+:\d+):(\d+)$/.exec(mtime ?? "") ?? [];
+    return { member: name, ...attributes, ...(time ? { mtime: time, msec: seconds } : mtime && { mtime }) };
+}
+
+function mapUssItem({ name, mode, size, user, group, mtime }: UssItem): Record<string, unknown> {
+    return { name, mode, size, user, group, mtime };
+}
+
+function rejectOptions<T extends object>(options: T, names: (keyof T & string)[], action: string): void {
+    for (const option of names) {
+        const value: unknown = options[option];
+        if (value != null && value !== false) {
+            throw new ImperativeError({
+                msg: `The SSH backend does not support the "${option}" option for ${action}.`,
+                errorCode: "BACKEND_OPTION_NOT_SUPPORTED",
+            });
+        }
+    }
+}
+
+function requireName(name: string, message: string): void {
+    if (!name?.trim()) throw new ImperativeError({ msg: message });
+}
+
 function backendError(cause: unknown): ImperativeError {
     const error = cause instanceof Error ? cause : new Error(String(cause));
     const translated = translateCliError(error);
@@ -54,6 +94,10 @@ function backendError(cause: unknown): ImperativeError {
         error instanceof ImperativeError
             ? error.details
             : { msg: error.message, errorCode: (error as NodeJS.ErrnoException).code, causeErrors: error };
+    const text = `${details.msg}\n${details.additionalDetails ?? ""}`;
+    if (notFoundMessages.some((message) => message.test(text))) {
+        return new ImperativeError({ ...details, errorCode: "404" });
+    }
     if (!("summary" in translated)) {
         return error instanceof ImperativeError ? error : new ImperativeError(details);
     }
@@ -69,26 +113,48 @@ export default class SshBackend {
     public constructor(private readonly options: IBackendOptions) {}
 
     public readonly mvs = {
-        dataSet: async (filter: string, options: IListOptions = {}): Promise<IZosFilesResponse> => {
-            if (!filter) {
-                throw new ImperativeError({ msg: "Specify the data set name." });
-            }
-            for (const option of ["volume", "recall"] as const) {
-                if (options[option] != null) {
-                    throw new ImperativeError({
-                        msg: `The SSH backend does not support the "${option}" option for listing data sets.`,
-                        errorCode: "BACKEND_OPTION_NOT_SUPPORTED",
-                    });
-                }
-            }
-            try {
-                const client = await this.getClient(options.responseTimeout);
-                return await listDatasets(client, filter, options);
-            } catch (error) {
-                throw backendError(error);
-            }
+        dataSet: async (filter: string, options: IListOptions = {}): Promise<IZosFilesListResponse> => {
+            requireName(filter, "Specify the data set name.");
+            rejectOptions(options, ["volume", "recall"], "listing data sets");
+            return this.run(options, (client) => listDatasets(client, filter, options));
+        },
+        allMembers: async (dataSetName: string, options: IListOptions = {}): Promise<IZosFilesListResponse> => {
+            requireName(dataSetName, "Specify the data set name.");
+            rejectOptions(options, ["volume", "recall"], "listing data set members");
+            return this.run(options, (client) => listMembers(client, dataSetName, options));
+        },
+        resolveAlias: async (aliasName: string, options: IZosFilesOptions = {}): Promise<IZosFilesResponse> => {
+            requireName(aliasName, "Specify the data set name.");
+            return this.run(options, async (client) => {
+                const { targetDsn } = await client.ds.resolveDsAlias({ dsname: aliasName });
+                return {
+                    success: true,
+                    commandResponse: `Alias '${aliasName}' resolved to data set '${targetDsn}'.`,
+                    apiResponse: { alias: aliasName, targetDsn },
+                };
+            });
         },
     };
+
+    public readonly uss = {
+        fileList: async (path: string, options: IUssListOptions = {}): Promise<IZosFilesListResponse> => {
+            requireName(path, "Specify the USS file name.");
+            rejectOptions(
+                options,
+                ["group", "user", "name", "size", "mtime", "perm", "type", "depth", "filesys", "symlinks"],
+                "listing USS files",
+            );
+            return this.run(options, (client) => listFiles(client, path, options));
+        },
+    };
+
+    private async run<T>(options: IZosFilesOptions, operation: (client: ZSshClient) => Promise<T>): Promise<T> {
+        try {
+            return await operation(await this.getClient(options.responseTimeout));
+        } catch (error) {
+            throw backendError(error);
+        }
+    }
 
     private getClient(timeout?: number): Promise<ZSshClient> {
         if (!this.client) {
@@ -127,24 +193,55 @@ function atOrAfter(name: string, start: string): boolean {
     return name.length >= start.length;
 }
 
-async function listDatasets(client: ZSshClient, filter: string, options: IListOptions): Promise<IZosFilesResponse> {
-    const { attributes, start, responseTimeout, maxLength } = options;
+/** Fetch rows until the requested number is found or the server has no more. */
+async function fetchRows<T extends { name: string }>(
+    { start, maxLength }: IListOptions,
+    fetch: (maxItems: number) => Promise<{ items: T[] }>,
+    pageSize = NO_LIMIT,
+): Promise<T[]> {
     const limit = maxLength && maxLength > 0 ? maxLength : NO_LIMIT;
-    const request = { pattern: filter, attributes, start, responseTimeout, maxItems: limit };
-    let response = await client.ds.listDatasets(request);
-    let rows = response.items;
-    if (start) {
-        // Native list accepts start but ignores it. Grow the prefix if the cap hides the requested page.
-        let fetched = limit;
-        const from = start.toUpperCase();
-        rows = rows.filter((row) => atOrAfter(row.name, from));
-        while (rows.length < limit && response.items.length === fetched) {
-            fetched = Math.min(fetched * 2, NO_LIMIT);
-            response = await client.ds.listDatasets({ ...request, maxItems: fetched });
-            rows = response.items.filter((row) => atOrAfter(row.name, from));
-        }
-        rows = rows.slice(0, limit);
+    const from = start?.toUpperCase();
+    // The server accepts start but ignores it, so rows before it count towards the number of rows to fetch.
+    const cap = from ? NO_LIMIT : limit;
+    let maxItems = Math.min(limit, pageSize);
+    while (true) {
+        const { items } = await fetch(maxItems);
+        const rows = from ? items.filter((item) => atOrAfter(item.name, from)) : items;
+        if (rows.length >= limit || items.length < maxItems || maxItems === cap) return rows.slice(0, limit);
+        maxItems = Math.min(maxItems * 2, cap);
     }
-    const items = rows.map((row) => mapDataset(row, attributes));
+}
+
+function listResponse(items: Record<string, unknown>[]): IZosFilesListResponse {
     return { success: true, commandResponse: null, apiResponse: { items, returnedRows: items.length } };
+}
+
+async function listDatasets(client: ZSshClient, filter: string, options: IListOptions): Promise<IZosFilesListResponse> {
+    const { attributes, start, responseTimeout } = options;
+    const rows = await fetchRows(options, (maxItems) =>
+        client.ds.listDatasets({ pattern: filter, attributes, start, responseTimeout, maxItems }),
+    );
+    return listResponse(rows.map((row) => mapDataset(row, attributes)));
+}
+
+async function listMembers(client: ZSshClient, dsname: string, options: IListOptions): Promise<IZosFilesListResponse> {
+    const { attributes, start, responseTimeout } = options;
+    // z/OSMF matches a single character with "%" and the server with "?".
+    const pattern = options.pattern?.replaceAll("%", "?");
+    const rows = await fetchRows(
+        options,
+        (maxItems) => client.ds.listDsMembers({ dsname, attributes, pattern, start, responseTimeout, maxItems }),
+        MEMBER_PAGE_SIZE,
+    );
+    return listResponse(rows.map((row) => mapMember(row, attributes)));
+}
+
+async function listFiles(client: ZSshClient, path: string, options: IUssListOptions): Promise<IZosFilesListResponse> {
+    const { maxLength, responseTimeout } = options;
+    // Like z/OSMF, include hidden files and accept a trailing slash.
+    const fspath = path.replace(/(?<=.)\/$/, "");
+    const { items } = await client.uss.listFiles({ fspath, all: true, long: true, responseTimeout });
+    // The server has no limit on the number of files.
+    const rows = maxLength && maxLength > 0 ? items.slice(0, maxLength) : items;
+    return listResponse(rows.map(mapUssItem));
 }

@@ -17,10 +17,18 @@ import { SshAuthenticationError, SshErrors, ZSshClient, ZSshUtils } from "../src
 
 vi.mock("@zowe/zowex-for-zowe-sdk", () => import("../src"));
 
-describe("SSH data set backend", () => {
+describe("SSH backend", () => {
     const listDatasets = vi.fn();
+    const listDsMembers = vi.fn();
+    const resolveDsAlias = vi.fn();
+    const listFiles = vi.fn();
     const dispose = vi.fn();
-    const client = { ds: { listDatasets }, dispose, [Symbol.dispose]: dispose } as unknown as ZSshClient;
+    const client = {
+        ds: { listDatasets, listDsMembers, resolveDsAlias },
+        uss: { listFiles },
+        dispose,
+        [Symbol.dispose]: dispose,
+    } as unknown as ZSshClient;
     let params: IHandlerParameters;
     let backend: SshBackend;
 
@@ -230,5 +238,212 @@ describe("SSH data set backend", () => {
         const result = backend.mvs.dataSet("A");
         await expect(result).rejects.toBeInstanceOf(ImperativeError);
         await expect(result).rejects.toMatchObject({ message: "Connection closed", errorCode: "ECONNREFUSED" });
+    });
+
+    it("treats undefined, null and false options as not given", async () => {
+        const options = { volume: undefined, recall: null as unknown as undefined };
+        await expect(backend.mvs.dataSet("A", options)).resolves.toMatchObject({ success: true });
+        listDsMembers.mockResolvedValue({ items: [] });
+        await expect(backend.mvs.allMembers("A", options)).resolves.toMatchObject({ success: true });
+        listFiles.mockResolvedValue({ items: [] });
+        await expect(backend.uss.fileList("/a", { filesys: false, symlinks: false })).resolves.toMatchObject({
+            success: true,
+        });
+    });
+
+    describe("allMembers", () => {
+        it("returns only member names by default and ignores TSO options", async () => {
+            listDsMembers.mockResolvedValue({ items: [{ name: "M1", user: "USER" }, { name: "M2" }] });
+            const result = await backend.mvs.allMembers("A.PDS", { tsoAccount: "ACCT", tsoProcedure: "PROC" });
+            expect(listDsMembers).toHaveBeenCalledWith({ dsname: "A.PDS", maxItems: 5000 });
+            expect(result).toStrictEqual({
+                success: true,
+                commandResponse: null,
+                apiResponse: { items: [{ member: "M1" }, { member: "M2" }], returnedRows: 2 },
+            });
+        });
+
+        it("maps attributes to the z/OSMF format", async () => {
+            const stats = { vers: 1, mod: 0, c4date: "2026/01/02", m4date: "2026/01/03", cnorc: 3, user: "USER" };
+            listDsMembers.mockResolvedValue({
+                items: [
+                    { name: "M1", ...stats, mtime: "16:04:48", sclm: "N" },
+                    { name: "M2", mtime: "" },
+                ],
+            });
+            const { apiResponse } = await backend.mvs.allMembers("A.PDS", {
+                attributes: true,
+                pattern: "M%*",
+                maxLength: 9,
+                responseTimeout: 30,
+            });
+            expect(listDsMembers).toHaveBeenCalledWith({
+                dsname: "A.PDS",
+                attributes: true,
+                pattern: "M?*",
+                maxItems: 9,
+                responseTimeout: 30,
+            });
+            expect(apiResponse.items).toStrictEqual([
+                { member: "M1", ...stats, mtime: "16:04", msec: "48", sclm: "N" },
+                { member: "M2" },
+            ]);
+        });
+
+        it.each([
+            { options: {}, rows: 12000, first: "M100000", requests: [5000, 10000, 20000] },
+            { options: { maxLength: 6000 }, rows: 6000, first: "M100000", requests: [5000, 6000] },
+            { options: { maxLength: 3 }, rows: 3, first: "M100000", requests: [3] },
+            { options: { start: "m106000" }, rows: 6000, first: "M106000", requests: [5000, 10000, 20000] },
+            { options: { start: "M100002", maxLength: 2 }, rows: 2, first: "M100002", requests: [2, 4] },
+        ])("requests only as many members as needed for $options", async ({ options, rows, first, requests }) => {
+            const items = Array.from({ length: 12000 }, (_, i) => ({ name: `M${100000 + i}` }));
+            listDsMembers.mockImplementation(({ maxItems }) => ({ items: items.slice(0, maxItems) }));
+            const { apiResponse } = await backend.mvs.allMembers("A.PDS", options);
+            expect(apiResponse.returnedRows).toBe(rows);
+            expect(apiResponse.items).toHaveLength(rows);
+            expect(apiResponse.items[0]).toEqual({ member: first });
+            expect(listDsMembers.mock.calls.map(([request]) => request.maxItems)).toEqual(requests);
+        });
+
+        it.each([{ volume: "VOL1" }, { recall: "wait" }])("rejects %o before connecting", async (options) => {
+            await expect(backend.mvs.allMembers("A.PDS", options)).rejects.toMatchObject({
+                message: `The SSH backend does not support the "${Object.keys(options)[0]}" option for listing data set members.`,
+                errorCode: "BACKEND_OPTION_NOT_SUPPORTED",
+            });
+            expect(ZSshClient.create).not.toHaveBeenCalled();
+        });
+
+        it("rejects an empty name before connecting", async () => {
+            await expect(backend.mvs.allMembers("")).rejects.toThrow("Specify the data set name.");
+            expect(ZSshClient.create).not.toHaveBeenCalled();
+        });
+
+        it("reports a missing data set as 404", async () => {
+            const msg =
+                "Error: Could not list members for 'A.PDS': EDC5049I The specified file name could not be located. (errno 49)";
+            listDsMembers.mockRejectedValue(new ImperativeError({ msg, errorCode: "-1" }));
+            const result = backend.mvs.allMembers("A.PDS");
+            await expect(result).rejects.toBeInstanceOf(ImperativeError);
+            await expect(result).rejects.toMatchObject({ message: msg, errorCode: "404" });
+        });
+
+        it("keeps the error code of other failures", async () => {
+            const msg = "Error: Insufficient permissions for opening data set 'A.PDS' (S913 abend)";
+            listDsMembers.mockRejectedValue(new ImperativeError({ msg, errorCode: "-1" }));
+            await expect(backend.mvs.allMembers("A.PDS")).rejects.toMatchObject({ message: msg, errorCode: "-1" });
+        });
+    });
+
+    describe("resolveAlias", () => {
+        it("returns the target data set", async () => {
+            resolveDsAlias.mockResolvedValue({ success: true, targetDsn: "A.TARGET" });
+            const result = await backend.mvs.resolveAlias("a.alias", { responseTimeout: 30, tsoAccount: "ACCT" });
+            expect(resolveDsAlias).toHaveBeenCalledWith({ dsname: "a.alias" });
+            expect(result).toStrictEqual({
+                success: true,
+                commandResponse: "Alias 'a.alias' resolved to data set 'A.TARGET'.",
+                apiResponse: { alias: "a.alias", targetDsn: "A.TARGET" },
+            });
+        });
+
+        it("rejects an empty name before connecting", async () => {
+            await expect(backend.mvs.resolveAlias("")).rejects.toThrow("Specify the data set name.");
+            expect(ZSshClient.create).not.toHaveBeenCalled();
+        });
+
+        it("reports a missing alias as 404 and keeps the IDCAMS output", async () => {
+            const details = {
+                msg: "Could not determine the target data set for the specified alias. Ensure the alias exists and is cataloged.",
+                additionalDetails: "IDCAMS failed. IDCAMS output:\nIDC3012I ENTRY A.ALIAS NOT FOUND",
+            };
+            resolveDsAlias.mockRejectedValue(new ImperativeError({ ...details, errorCode: "-1" }));
+            await expect(backend.mvs.resolveAlias("A.ALIAS")).rejects.toMatchObject({
+                message: details.msg,
+                additionalDetails: details.additionalDetails,
+                errorCode: "404",
+            });
+        });
+    });
+
+    describe("fileList", () => {
+        const file = {
+            name: "f",
+            mode: "-rw-r--r--",
+            size: 5,
+            user: "USER",
+            group: "GRP",
+            mtime: "2026-01-02T03:04:05",
+        };
+
+        it("maps files to the z/OSMF format and includes hidden files", async () => {
+            listFiles.mockResolvedValue({ items: [{ ...file, links: 1, filetag: "IBM-1047" }], returnedRows: 1 });
+            const result = await backend.uss.fileList("/a", { responseTimeout: 30, tsoAccount: "ACCT" });
+            expect(listFiles).toHaveBeenCalledWith({ fspath: "/a", all: true, long: true, responseTimeout: 30 });
+            expect(result).toStrictEqual({
+                success: true,
+                commandResponse: null,
+                apiResponse: { items: [file], returnedRows: 1 },
+            });
+        });
+
+        it.each([
+            ["/a/b/", "/a/b"],
+            ["/", "/"],
+        ])("lists %s as %s", async (path, fspath) => {
+            listFiles.mockResolvedValue({ items: [] });
+            await backend.uss.fileList(path);
+            expect(listFiles).toHaveBeenCalledWith(expect.objectContaining({ fspath }));
+        });
+
+        it.each([
+            [undefined, 3],
+            [0, 3],
+            [2, 2],
+        ])("applies a maxLength of %s", async (maxLength, count) => {
+            listFiles.mockResolvedValue({ items: [file, file, file] });
+            const { apiResponse } = await backend.uss.fileList("/a", { maxLength });
+            expect(apiResponse.items).toHaveLength(count);
+            expect(apiResponse.returnedRows).toBe(count);
+        });
+
+        it.each([
+            { group: "GRP" },
+            { user: 0 },
+            { name: "*.c" },
+            { size: "+1M" },
+            { mtime: -1 },
+            { perm: "755" },
+            { type: "f" },
+            { depth: 2 },
+            { filesys: true },
+            { symlinks: true },
+        ])("rejects %o before connecting", async (options) => {
+            await expect(backend.uss.fileList("/a", options)).rejects.toMatchObject({
+                errorCode: "BACKEND_OPTION_NOT_SUPPORTED",
+            });
+            expect(ZSshClient.create).not.toHaveBeenCalled();
+        });
+
+        it("rejects an empty path before connecting", async () => {
+            await expect(backend.uss.fileList(" ")).rejects.toThrow("Specify the USS file name.");
+            expect(ZSshClient.create).not.toHaveBeenCalled();
+        });
+
+        it("reports a missing path as 404", async () => {
+            listFiles.mockRejectedValue(
+                new ImperativeError({
+                    msg: "Error: could not list USS files: '/a' rc: '-1'",
+                    additionalDetails: "  Details:\nPath '/a' does not exist\n",
+                    errorCode: "-1",
+                }),
+            );
+            await expect(backend.uss.fileList("/a")).rejects.toMatchObject({ errorCode: "404" });
+        });
+    });
+
+    it("leaves operations that the server cannot perform undefined", () => {
+        expect(Object.keys(backend.mvs)).toEqual(["dataSet", "allMembers", "resolveAlias"]);
+        expect(Object.keys(backend.uss)).toEqual(["fileList"]);
     });
 });
