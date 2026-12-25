@@ -9,9 +9,11 @@
  *
  */
 
+import { join } from "node:path";
 import type { IImperativeConfig } from "@zowe/imperative";
 
-const config: IImperativeConfig = {
+const config: IImperativeConfig & { backends: { profileType: string; module: string }[] } = {
+    backends: [{ profileType: "ssh", module: join(__dirname, "backend", "SshBackend") }],
     commandModuleGlobs: ["*/*.definition!(.d).*s"],
     rootCommandDescription: "Zowe Remote SSH Plug-in for Zowe CLI",
     productDisplayName: "z/OS SSH Plug-in",

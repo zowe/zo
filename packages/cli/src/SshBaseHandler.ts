@@ -9,153 +9,43 @@
  *
  */
 
-import { type ICommandHandler, type IHandlerParameters, TextUtils } from "@zowe/imperative";
-import { type ISshSession, SshSession } from "@zowe/zos-uss-for-zowe-sdk";
+import type { ICommandHandler, IHandlerParameters } from "@zowe/imperative";
 import {
-    type ClientOptions,
     type CommandResponse,
     type ISshErrorDefinition,
     SshAuthenticationError,
-    ZSshClient,
-    ZSshUtils,
+    type ZSshClient,
 } from "@zowe/zowex-for-zowe-sdk";
 import { translateCliError } from "./CliErrorUtils";
+import { SshConnection } from "./SshConnection";
 
 export abstract class SshBaseHandler implements ICommandHandler {
     public async process(commandParameters: IHandlerParameters) {
-        const session = ZSshUtils.buildSession(commandParameters.arguments);
-
-        await this._processCommandWithClient(commandParameters, session);
-    }
-
-    /**
-     * Prompts the user for a password with retry logic
-     */
-    private async promptForPassword(
-        commandParameters: IHandlerParameters,
-        session: SshSession,
-    ): Promise<string | undefined> {
-        for (let attempts = 0; attempts < 3; attempts++) {
-            const password = await commandParameters.response.console.prompt(
-                `${session.ISshSession.user}@${session.ISshSession.hostname}'s password: `,
-                { hideText: true },
-            );
-
-            if (!password) {
-                return undefined; // User cancelled
-            }
-
-            // Test the password by attempting a connection
-            const testSession = this.createPasswordSession(session, password);
-            try {
-                using _testClient = await ZSshClient.create(testSession, this.buildSshClientOptions(commandParameters));
-                // If we get here, the password is valid
-                return password;
-            } catch (error) {
-                if (!(error instanceof SshAuthenticationError) || !ZSshUtils.isHostVerified(testSession)) {
-                    throw error;
-                }
-                const errorMessage = `${error}`;
-                if (errorMessage.includes("FOTS1668")) {
-                    commandParameters.response.console.error("Password expired on target system");
-                    return undefined;
-                }
-                commandParameters.response.console.error(`Password authentication failed (${attempts + 1}/3)`);
-                if (attempts === 2) {
-                    return undefined; // Max attempts reached
-                }
-            }
-        }
-        return undefined;
-    }
-
-    /**
-     * Creates a new session with password authentication, disabling private key and agent
-     */
-    private createPasswordSession(originalSession: SshSession, password: string): SshSession {
-        const newSessionConfig: ISshSession = {
-            ...originalSession.ISshSession,
-            password,
-            privateKey: undefined as string | undefined,
-            keyPassphrase: undefined as string | undefined,
-            identityAgent: undefined as string | undefined,
+        const connection = new SshConnection(commandParameters);
+        const run = async (connectionPromise: Promise<ZSshClient>) => {
+            using client = await connectionPromise;
+            const response = await this.processWithClient(commandParameters, client);
+            commandParameters.response.progress.endBar();
+            commandParameters.response.data.setObj(response);
         };
-        const session = new SshSession(newSessionConfig);
-        session.hostKeyVerifier = originalSession.hostKeyVerifier;
-        return session;
+
+        try {
+            await run(connection.connect());
+        } catch (error) {
+            const translatedError = error instanceof SshAuthenticationError ? error : translateCliError(error as Error);
+            if ("summary" in translatedError) {
+                commandParameters.response.data.setExitCode(1);
+                SshBaseHandler.logTranslatedError(commandParameters, translatedError);
+                return;
+            }
+            await run(connection.retryWithPassword(error));
+        }
     }
 
     public abstract processWithClient(
         commandParameters: IHandlerParameters,
         client: ZSshClient,
     ): Promise<CommandResponse>;
-
-    private async _processCommandWithClient(commandParameters: IHandlerParameters, session: SshSession): Promise<void> {
-        try {
-            using client = await ZSshClient.create(session, this.buildSshClientOptions(commandParameters));
-
-            const response = await this.processWithClient(commandParameters, client);
-
-            commandParameters.response.progress.endBar(); // end any progress bars
-
-            // Return as an object when using --response-format-json
-            commandParameters.response.data.setObj(response);
-        } catch (error) {
-            const translatedError = error instanceof SshAuthenticationError ? error : translateCliError(error as Error);
-
-            if ("summary" in translatedError) {
-                // This is an ISshErrorDefinition
-                commandParameters.response.data.setExitCode(1);
-                SshBaseHandler.logTranslatedError(commandParameters, translatedError);
-                return;
-            }
-
-            if (
-                error instanceof SshAuthenticationError &&
-                ZSshUtils.isHostVerified(session) &&
-                session.ISshSession.privateKey
-            ) {
-                commandParameters.response.console.log(
-                    TextUtils.chalk.yellow(
-                        "Private key authentication failed. Falling back to password authentication...",
-                    ),
-                );
-
-                // Prompt for password
-                const password = await this.promptForPassword(commandParameters, session);
-                if (password) {
-                    // Create a new session with password authentication
-                    const passwordSession = this.createPasswordSession(session, password);
-
-                    // Retry the connection with password
-                    using client = await ZSshClient.create(
-                        passwordSession,
-                        this.buildSshClientOptions(commandParameters),
-                    );
-
-                    const response = await this.processWithClient(commandParameters, client);
-
-                    commandParameters.response.progress.endBar(); // end any progress bars
-
-                    // Return as an object when using --response-format-json
-                    commandParameters.response.data.setObj(response);
-                } else {
-                    throw error; // Re-throw if user cancelled password prompt
-                }
-            } else {
-                throw error; // Re-throw for other types of errors
-            }
-        }
-    }
-
-    private buildSshClientOptions(commandParameters: IHandlerParameters): ClientOptions {
-        return {
-            numWorkers: 1,
-            requestTimeout: commandParameters.arguments.responseTimeout,
-            responseTimeout: commandParameters.arguments.responseTimeout,
-            serverPath: commandParameters.arguments.serverPath,
-        };
-    }
 
     /**
      * Logs a translated error with tips and resources to the console.
