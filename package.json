@@ -30,7 +30,6 @@
     "z:clean": "zdev clean",
     "z:delete": "zdev delete",
     "z:imports": "zdev imports",
-    "z:fetch:python": "tsx scripts/fetchPrecompiledFromPr.ts",
     "z:has:swig": "zdev swig check",
     "z:make": "zdev make",
     "z:package": "zdev package",
