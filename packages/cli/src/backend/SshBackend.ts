@@ -9,14 +9,18 @@
  *
  */
 
-import { ImperativeError } from "@zowe/imperative";
+import { ImperativeError, Logger } from "@zowe/imperative";
 import type { Dataset, ZSshClient } from "@zowe/zowex-for-zowe-sdk";
 import { translateCliError } from "../CliErrorUtils";
 import { SshConnection } from "../SshConnection";
 import type { IBackendOptions, IListOptions, IZosFilesResponse } from "./types";
 
+// The server returns only 1000 data sets unless a limit is given. z/OSMF returns all of them.
+const NO_LIMIT = 2 ** 31 - 1;
+
 // Adapted from Zowe Explorer's SshMvsApi.dataSet (EPL-2.0).
 const attributeNames: Record<string, string> = {
+    allocx: "extx",
     blksize: "blksz",
     devtype: "dev",
     dsntype: "dsntp",
@@ -46,7 +50,10 @@ function mapDataset(dataset: Dataset, attributes?: boolean): Record<string, stri
 function backendError(cause: unknown): ImperativeError {
     const error = cause instanceof Error ? cause : new Error(String(cause));
     const translated = translateCliError(error);
-    const details = error instanceof ImperativeError ? error.details : { msg: error.message };
+    const details =
+        error instanceof ImperativeError
+            ? error.details
+            : { msg: error.message, errorCode: (error as NodeJS.ErrnoException).code, causeErrors: error };
     if (!("summary" in translated)) {
         return error instanceof ImperativeError ? error : new ImperativeError(details);
     }
@@ -63,6 +70,9 @@ export default class SshBackend {
 
     public readonly mvs = {
         dataSet: async (filter: string, options: IListOptions = {}): Promise<IZosFilesResponse> => {
+            if (!filter) {
+                throw new ImperativeError({ msg: "Specify the data set name." });
+            }
             for (const option of ["volume", "recall"] as const) {
                 if (options[option] != null) {
                     throw new ImperativeError({
@@ -82,7 +92,10 @@ export default class SshBackend {
 
     private getClient(timeout?: number): Promise<ZSshClient> {
         if (!this.client) {
-            const connection = new SshConnection(this.options.params, timeout);
+            const connection = new SshConnection(this.options.params, timeout, (error) => {
+                // The error also rejects the request, so the command reports it.
+                Logger.getAppLogger().error(error.toString());
+            });
             this.client = connection
                 .connect()
                 .catch((error) => connection.retryWithPassword(error))
@@ -116,17 +129,17 @@ function atOrAfter(name: string, start: string): boolean {
 
 async function listDatasets(client: ZSshClient, filter: string, options: IListOptions): Promise<IZosFilesResponse> {
     const { attributes, start, responseTimeout, maxLength } = options;
-    const request = { pattern: filter, attributes, start, responseTimeout, maxItems: maxLength };
+    const limit = maxLength && maxLength > 0 ? maxLength : NO_LIMIT;
+    const request = { pattern: filter, attributes, start, responseTimeout, maxItems: limit };
     let response = await client.ds.listDatasets(request);
     let rows = response.items;
     if (start) {
         // Native list accepts start but ignores it. Grow the prefix if the cap hides the requested page.
-        const limit = maxLength && maxLength > 0 ? maxLength : 1000;
         let fetched = limit;
         const from = start.toUpperCase();
         rows = rows.filter((row) => atOrAfter(row.name, from));
         while (rows.length < limit && response.items.length === fetched) {
-            fetched *= 2;
+            fetched = Math.min(fetched * 2, NO_LIMIT);
             response = await client.ds.listDatasets({ ...request, maxItems: fetched });
             rows = response.items.filter((row) => atOrAfter(row.name, from));
         }

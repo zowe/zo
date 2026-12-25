@@ -20,6 +20,7 @@ export class SshConnection {
     public constructor(
         private readonly params: IHandlerParameters,
         timeout: number | undefined = params.arguments.responseTimeout,
+        onError?: ClientOptions["onError"],
     ) {
         this.session = ZSshUtils.buildSession(params.arguments);
         this.options = {
@@ -27,6 +28,7 @@ export class SshConnection {
             requestTimeout: timeout,
             responseTimeout: timeout,
             serverPath: params.arguments.serverPath,
+            ...(onError && { onError }),
         };
     }
 
