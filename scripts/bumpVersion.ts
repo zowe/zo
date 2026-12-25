@@ -21,6 +21,7 @@ type BumpType = (typeof BUMP_TYPES)[number];
 const PACKAGE_JSON_PATHS = [
     path.join(ROOT_DIR, "package.json"),
     path.join(ROOT_DIR, "packages", "cli", "package.json"),
+    path.join(ROOT_DIR, "packages", "dev", "package.json"),
     path.join(ROOT_DIR, "packages", "sdk", "package.json"),
 ];
 const CHANGELOG_PATHS = [

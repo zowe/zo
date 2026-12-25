@@ -5,7 +5,7 @@ Demonstrates bidirectional transfer of raw bytes over a z/OS SSH connection.
 ## Deploy & Build
 
 ```bash
-npx tsx examples/deploy.ts <ssh-profile> <deploy-dir> binary-ssh
+npx zdev examples binary-ssh
 ```
 
 ## Client

@@ -15,6 +15,7 @@ ZRS is a full-stack solution used to interface with z/OS mainframe resources usi
 **File Structure:**
 
 - `packages/cli/` – Zowe CLI plug-in to enable ZRS mainframe interaction.
+- `packages/dev/` – `zdev`, the private CLI that uploads, builds, and tests native code on z/OS. See its README to add commands.
 - `packages/sdk/` – Node.js SDK used by the CLI and VSCE components to communicate w/ ZRS server-side.
 - `native/c/` – Metal C and LE C/C++ code deployed and built on z/OS systems. Handles commands, interprets requests, builds responses.
   - `native/c/zo/` – C++ binary using native APIs. Provides mainframe resource access and automation capabilities (conceptually similar to ZOAU, but operates as an independent tool). Contains `zo server` which initializes a JSON-RPC server instance to communicate with client SDK through stdin/stdout.
@@ -23,6 +24,12 @@ ZRS is a full-stack solution used to interface with z/OS mainframe resources usi
 ## Commands you can use
 
 **Server-side (Remote commands):**
+
+- Upload changes, build, and run native tests: `npm run zdev test` or `npm run zdev test <matcher>`
+- Upload changes and build: `npm run zdev build`
+- Check the z/OS build environment: `npm run zdev doctor`
+
+The `z:*` npm scripts below run the same tool. Unlike `zdev test`, `z:test` does not upload local changes first.
 
 - Deploy and build all: `npm run z:rebuild`
 - Deploy targeted files: `npm run z:upload <files...>`

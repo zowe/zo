@@ -133,7 +133,7 @@ To test the retained wheels, upload the test sources with `npm run z:upload`,
 then run `npm run z:python:wheel:test`. It tests every retained wheel. The wheel
 files remain available for subsequent test runs.
 
-The command is implemented in `scripts/buildTools.ts` and uses the active
+The command is implemented in `packages/dev/src/python/wheel.ts` and uses the active
 `config.yaml` profile's `sshProfile`, `deployDir`, and `preBuildCmd`, including
 `--profile=<name>` selection. It invokes `package_wheel.py --prepare-build`
 for build-venv setup, dependency installation, and the normal
