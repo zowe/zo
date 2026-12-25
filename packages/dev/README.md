@@ -23,24 +23,24 @@ For tab completion, add the output of `zdev completion` to your shell profile.
 
 ## Adding a command
 
-1. Create a file in `src/commands`:
+Create a file in `src/commands`:
 
-   ```ts
-   import { defineCommand } from "../command";
-   import { sh } from "../shell";
+```ts
+import { defineCommand } from "../command";
+import { sh } from "../shell";
 
-   export const listings = defineCommand({
-       name: "listings [name]",
-       describe: "Show compiler listings",
-       positionals: { name: { type: "string", describe: "Source file to show" } },
-       options: { all: { type: "boolean", default: false, describe: "Include old listings" } },
-       run: async ({ args, remote }) => {
-           console.log(await remote.run(sh`cd ${remote.dirs.c} && ls ${args.name}`));
-       },
-   });
-   ```
+export const listings = defineCommand({
+    name: "listings [name]",
+    describe: "Show compiler listings",
+    positionals: { name: { type: "string", describe: "Source file to show" } },
+    options: { all: { type: "boolean", default: false, describe: "Include old listings" } },
+    run: async ({ args, remote }) => {
+        console.log(await remote.run(sh`cd ${remote.dirs.c} && ls ${args.name}`));
+    },
+});
+```
 
-2. Add it to the list in `src/commands/index.ts`. Help text and argument checks come from the definition.
+Then add it to the list in `src/commands/index.ts`. Help text and argument checks come from the definition.
 
 `args` is typed from `positionals` and `options`. `remote` is the z/OS system from `config.yaml`. It connects the first time you use it and closes by itself, so a command that never uses it works offline.
 
@@ -55,7 +55,7 @@ For tab completion, add the output of `zdev completion` to your shell profile.
 
 Commands that fail reject with the remote output, so there is usually nothing to catch.
 
-Always build shell commands with `` sh`...` ``. It quotes each interpolated value, so spaces and special characters in arguments are safe. Use `raw()` only for shell syntax that you wrote yourself.
+Always build shell commands with the `sh` template tag. It quotes each interpolated value, so spaces and special characters in arguments are safe. Use `raw()` only for shell syntax that you wrote yourself.
 
 ## Tests
 
