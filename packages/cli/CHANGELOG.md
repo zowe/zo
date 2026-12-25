@@ -4,6 +4,10 @@ All notable changes to the Client code for "zowex-for-zowe-cli" are documented i
 
 Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how to structure this file.
 
+## Recent Changes
+
+- Added an SSH backend for core Zowe CLI commands. With a Zowe CLI version that supports backends, the `zowe files list` commands `all-members`, `alias`, `data-set` and `uss-files` can run over SSH when an `ssh` profile is selected. [#1271](https://github.com/zowe/zo/pull/1271)
+
 ## `1.2.1`
 
 - Added SSH server identity verification before the CLI sends credentials. [#1248](https://github.com/zowe/zo/pull/1248)
