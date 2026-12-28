@@ -39,6 +39,7 @@
 #include "zbase64.h"
 #include "zdsm.h"
 #include "zamtypes.h"
+#include "zlogger.hpp"
 
 const size_t MAX_DS_LENGTH = 44u;
 const size_t MAX_FQ_DS_LENGTH = 54u;
@@ -4724,4 +4725,74 @@ bool validate_data_set_name(const std::string &dsn)
   }
 
   return indexInSegment > 0; // the string can't end with '.'
+}
+
+static std::string_view find_alias_target(std::string_view output)
+{
+  constexpr std::string_view heading = "ASSOCIATIONS";
+  const auto section = output.find(heading);
+  if (section == std::string_view::npos)
+  {
+    return {};
+  }
+
+  constexpr std::string_view marker = "VSAM-";
+  const auto label = output.find(marker, section + heading.size());
+  if (label == std::string_view::npos)
+  {
+    return {};
+  }
+
+  const auto start = output.find_first_not_of('-', label + marker.size());
+  if (start == std::string_view::npos)
+  {
+    return {};
+  }
+  const auto it = std::find_if(output.begin() + start, output.end(), [](unsigned char c)
+  {
+    return std::isspace(c);
+  });
+  return output.substr(start, it - (output.begin() + start));
+}
+
+int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::string &output, std::string &error)
+{
+  if (!validate_data_set_name(alias_dsn))
+  {
+    error += "The specified data set name is invalid. Specify a valid data set name.\n";
+    return RTNCD_FAILURE;
+  }
+
+  std::transform(alias_dsn.begin(), alias_dsn.end(), alias_dsn.begin(), ::toupper);
+  std::string idcams_output = "";
+  // must prepend control statements with a space on each line's first character
+  // todo : move space prepending into idcams util?
+  std::string idcams_input = " LISTCAT -\n ENTRIES('" + alias_dsn + "') -\n ALL\n";
+  std::string idcams_error = "";
+  const std::string fail_msg = "Could not determine the target data set for the specified alias. Ensure the alias exists and is cataloged.\n";
+  int rc = zds_idcams(idcams_input, idcams_output, idcams_error);
+  if (rc != 0)
+  {
+    ZLOG_ERROR("Error resolving data set alias '%s': %s\n%s", alias_dsn.c_str(), idcams_output.c_str(), idcams_error.c_str());
+    error += fail_msg + "IDCAMS failed. IDCAMS output:\n" + idcams_output + "\n";
+    return RTNCD_FAILURE;
+  }
+
+  // Example output excerpt:
+  // ASSOCIATIONS
+  //     NONVSAM--CHRIS.PUBLIC.CNTL
+  const std::string_view target = find_alias_target(idcams_output);
+  if (!target.empty())
+  {
+    target_dsn = std::string(target);
+    output += "Alias '" + alias_dsn + "' resolved to data set '" + target_dsn + "'\n";
+  }
+  else
+  {
+    error += fail_msg +
+             "Failed to parse IDCAMS output:\n" + idcams_output + "\n";
+    ZLOG_ERROR("Error locating target data set for alias in IDCAMS output:\n%s", idcams_output.c_str());
+    rc = RTNCD_FAILURE;
+  }
+  return RTNCD_SUCCESS;
 }

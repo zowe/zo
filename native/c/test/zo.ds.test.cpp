@@ -958,7 +958,7 @@ void zo_ds_tests()
         std::string command = zo_command + " data-set lm " + ds;
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).Not().ToBe(0);
-        Expect(response).ToContain("Unable to list the data set to determine if it is a PDS. Not found in any catalog");
+        Expect(response).ToContain("Unable to list the data set '" + ds + "' to determine if it is a PDS. Not found in any catalog");
       });
       it("should fail if the data set is a sequential data set", [&]() -> void
       {

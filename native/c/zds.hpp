@@ -441,4 +441,10 @@ int zds_idcams(const std::string &sysInData, std::string &output, std::string &e
  */
 bool validate_data_set_name(const std::string &dsn);
 
+/**
+ * Reusable utility for resolving an alias data set to its target.
+ * @brief
+ * @param - todo
+ */
+int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::string &output, std::string &error);
 #endif

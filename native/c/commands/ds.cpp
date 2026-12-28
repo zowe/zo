@@ -9,6 +9,7 @@
  *
  */
 
+#include "../ztype.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -563,35 +564,59 @@ int handle_data_set_list_members(InvocationContext &context)
 {
   int rc = 0;
   std::string dsn = context.get<std::string>("dsn", "");
+  if (!validate_data_set_name(dsn))
+  {
+    context.error_stream() << "The specified data set name is invalid. Specify a valid data set name." << std::endl;
+    return RTNCD_FAILURE;
+  }
+
   long long max_entries = context.get<long long>("max-entries", 0);
   bool warn = context.get<bool>("warn", true);
   bool attributes = context.get<bool>("attributes", false);
   std::string pattern = context.get<std::string>("pattern", "");
 
-  ZDS zds{};
-  if (max_entries > 0)
-  {
-    zds.max_entries = max_entries;
-  }
+  ZDS attrs_zds{};
   std::vector<ZDSEntry> entries;
 
-  rc = zds_list_data_sets(&zds, dsn, entries, true);
-  if (RTNCD_SUCCESS == rc || RTNCD_WARNING == rc && entries.size() == 1)
+  rc = zds_list_data_sets(&attrs_zds, dsn, entries, true);
+  if (RTNCD_SUCCESS == rc && entries.size() == 1)
   {
-    if (entries[0].dsorg.find("PO") == std::string::npos)
+    if (entries[0].migrated)
     {
-      context.error_stream() << "Error: The specified data set is not a PDS or PDS-E. "
-                             << "Members can only be listed for partitioned data sets."
-                             << std::endl;
+      context.error_stream() << "Error: The data set '" << dsn << "' is migrated. "
+                             << "Recall the data set before attempting to list members." << std::endl;
+      return RTNCD_FAILURE;
+    }
+    if (entries[0].volser != ZDS_VOLSER_ALIAS)
+    {
+
+      // todo handle alias resolution
+    }
+    if (entries[0].dsorg == "")
+    {
+      context.error_stream() << "Unable to get the data set '" << dsn << "' attributes to determine if it is a PDS. "
+                             << attrs_zds.diag.e_msg << std::endl;
+      return RTNCD_FAILURE;
+    }
+
+    if (entries[0].dsorg.rfind(ZDS_DSORG_PO, 0) != 0)
+    {
+      context.error_stream() << "Error: The specified data set '" << dsn << "' is not a PDS or PDS-E. "
+                             << "Members can only be listed for partitioned data sets." << std::endl;
       return RTNCD_FAILURE;
     }
   }
   else
   {
-    context.error_stream() << "Unable to list the data set to determine if it is a PDS. " << zds.diag.e_msg << std::endl;
+    context.error_stream() << "Unable to list the data set '" << dsn << "' to determine if it is a PDS. " << attrs_zds.diag.e_msg << std::endl;
     return RTNCD_FAILURE;
   }
+  ZDS zds{};
   std::vector<ZDSMem> members;
+  if (max_entries > 0)
+  {
+    zds.max_entries = max_entries;
+  }
   rc = zds_list_members(&zds, dsn, members, pattern, attributes);
 
   if (RTNCD_SUCCESS == rc || RTNCD_WARNING == rc)
@@ -656,79 +681,18 @@ int handle_data_set_list_members(InvocationContext &context)
   return (!warn && rc == RTNCD_WARNING) ? RTNCD_SUCCESS : rc;
 }
 
-static std::string_view find_alias_target(std::string_view output)
-{
-  constexpr std::string_view heading = "ASSOCIATIONS";
-  const auto section = output.find(heading);
-  if (section == std::string_view::npos)
-  {
-    return {};
-  }
-
-  constexpr std::string_view marker = "VSAM-";
-  const auto label = output.find(marker, section + heading.size());
-  if (label == std::string_view::npos)
-  {
-    return {};
-  }
-
-  const auto start = output.find_first_not_of('-', label + marker.size());
-  if (start == std::string_view::npos)
-  {
-    return {};
-  }
-  const auto it = std::find_if(output.begin() + start, output.end(), [](unsigned char c)
-  {
-    return std::isspace(c);
-  });
-  return output.substr(start, it - (output.begin() + start));
-}
-
 int handle_data_set_resolve_alias(InvocationContext &context)
 {
   int rc = 0;
-  std::string aliasDsn = context.get<std::string>("dsn", "");
-  if (!validate_data_set_name(aliasDsn))
-  {
-    context.error_stream() << "The specified data set name is invalid. Specify a valid data set name." << std::endl;
-    return RTNCD_FAILURE;
-  }
-
-  std::transform(aliasDsn.begin(), aliasDsn.end(), aliasDsn.begin(), ::toupper);
+  std::string alias_dsn = context.get<std::string>("dsn", "");
   const auto result = obj();
-  std::string idcamsOutput = "";
-  // must prepend control statements with a space on each line's first character
-  std::string idcamsInput = " LISTCAT -\n ENTRIES('" + aliasDsn + "') -\n ALL\n";
-  std::string idcamsError = "";
-  const std::string failMsg = "Could not determine the target data set for the specified alias. Ensure the alias exists and is cataloged.\n";
-  rc = zds_idcams(idcamsInput, idcamsOutput, idcamsError);
-  if (rc != 0)
-  {
-    ZLOG_ERROR("Error resolving data set alias '%s': %s\n%s", aliasDsn.c_str(), idcamsOutput.c_str(), idcamsError.c_str());
-    context.error_stream() << failMsg << "IDCAMS failed. IDCAMS output:\n"
-                           << idcamsOutput << std::endl;
-    return RTNCD_FAILURE;
-  }
-
-  // Example output excerpt:
-  // ASSOCIATIONS
-  //     NONVSAM--CHRIS.PUBLIC.CNTL
-  const std::string_view target = find_alias_target(idcamsOutput);
-  if (!target.empty())
-  {
-    const std::string targetDsn(target);
-    context.output_stream() << "Alias '" + aliasDsn + "' resolved to data set '" + targetDsn + "'" << std::endl;
-    result->set("targetDsn", str(targetDsn));
-  }
-  else
-  {
-    context.error_stream() << failMsg
-                           << "Failed to parse IDCAMS output:\n"
-                           << idcamsOutput << std::endl;
-    ZLOG_ERROR("Error locating target data set for alias in IDCAMS output:\n%s", idcamsOutput.c_str());
-    result->set("targetDsn", str(""));
-    rc = RTNCD_FAILURE;
-  }
+  std::string output;
+  std::string error;
+  std::string target_dsn = "";
+  rc = zds_resolve_alias(alias_dsn, target_dsn, output, error);
+  context.output_stream() << output;
+  context.error_stream() << error;
+  result->set("targetDsn", str(target_dsn));
   context.set_object(result);
 
   return rc;
