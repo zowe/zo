@@ -19,5 +19,6 @@ int handle_tool_dynalloc(InvocationContext &result);
 int handle_tool_search(InvocationContext &result);
 int handle_tool_amblist(InvocationContext &result);
 int handle_tool_run(InvocationContext &result);
+int handle_tool_idcams(InvocationContext &result);
 void register_commands(parser::Command &root_command);
 } // namespace tool

@@ -342,6 +342,11 @@ ZJSON_SCHEMA(ToolSearchRequest,
     FIELD_OPTIONAL(parms, STRING)
 );
 
+struct ToolIdcamsRequest {};
+ZJSON_SCHEMA(ToolIdcamsRequest,
+    FIELD_REQUIRED(controlStatements, STRING)
+);
+
 struct IssueTsoCmdRequest {};
 ZJSON_SCHEMA(IssueTsoCmdRequest,
     FIELD_REQUIRED(commandText, STRING)

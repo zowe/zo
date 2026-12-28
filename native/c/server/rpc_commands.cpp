@@ -299,6 +299,10 @@ void register_tool_commands(CommandDispatcher &dispatcher)
                               create_ds_builder(tool::handle_tool_search)
                                   .validate<ToolSearchRequest, ToolSearchResponse>()
                                   .read_stdout("data", false));
+  dispatcher.register_command("toolIdcams",
+                              create_ds_builder(tool::handle_tool_idcams)
+                                  .validate<ToolIdcamsRequest, ToolIdcamsResponse>()
+                                  .read_stdout("data", false));
 }
 
 void register_core_commands(CommandDispatcher &dispatcher)

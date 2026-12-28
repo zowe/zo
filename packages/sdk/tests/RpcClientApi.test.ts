@@ -250,12 +250,20 @@ describe("RpcClientApi", () => {
         });
     });
 
-    it("should route tool commands correctly", async () => {
+    it("should route the tool search command correctly", async () => {
         await client.tool.search({ dsname: "USER.DATASET", pattern: "FIND" });
         expect(client.request).toHaveBeenCalledWith({
             command: "toolSearch",
             dsname: "USER.DATASET",
             pattern: "FIND",
+        });
+    });
+
+    it("should route the tool idcams command correctly", async () => {
+        await client.tool.idcams({ controlStatements: "HAVE A NICE DAY" });
+        expect(client.request).toHaveBeenCalledWith({
+            command: "toolIdcams",
+            controlStatements: "HAVE A NICE DAY",
         });
     });
 

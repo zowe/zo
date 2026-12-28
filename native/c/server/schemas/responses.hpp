@@ -475,6 +475,12 @@ ZJSON_SCHEMA(ToolSearchResponse,
     FIELD_REQUIRED(data, STRING)
 );
 
+struct ToolIdcamsResponse {};
+ZJSON_SCHEMA(ToolIdcamsResponse,
+    FIELD_REQUIRED(success, BOOL),
+    FIELD_REQUIRED(data, STRING)
+);
+
 struct IssueTsoCmdResponse {};
 ZJSON_SCHEMA(IssueTsoCmdResponse,
     FIELD_REQUIRED(success, BOOL),
