@@ -180,6 +180,14 @@ bool zds_is_valid_member_name(const std::string &name);
 int zds_validate_no_password(ZDS *zds, const std::string &dsn, bool for_write);
 
 /**
+ * @param date_in pointer to 3 bytes of date data in YDD format
+ * @param date_out pointer to a string where the formatted date will be output
+ * @param is_expiration_date true if this date should be treated as an expiration date (adds a special
+ *                            case to compare the provided date to 1999/12/31 as 'no expiration' )
+ */
+void load_date_from_dscb(const char *date_in, std::string *date_out, bool is_expiration_date = false);
+
+/**
  * @brief Options for reading a z/OS data set or DD
  */
 struct ZDSReadOpts
