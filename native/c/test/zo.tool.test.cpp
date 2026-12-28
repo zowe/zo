@@ -188,5 +188,14 @@ void zo_tool_tests()
       ExpectWithContext(rc, response).ToBe(255);
       Expect(response).ToContain("IDCAMS PROCESSING COMPLETE");
     });
+
+    it("fails if empty control statements are provided", []() -> void
+    {
+      std::string response;
+      std::string command = zo_command + " tool idcams --control-statements ''";
+      int rc = execute_command_with_output(command, response);
+      ExpectWithContext(rc, response).ToBe(255);
+      Expect(response).ToContain("Error: No control statements provided.");
+    });
   });
 }

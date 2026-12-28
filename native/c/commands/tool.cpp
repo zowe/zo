@@ -581,11 +581,18 @@ int handle_tool_run(InvocationContext &context)
 int handle_tool_idcams(InvocationContext &context)
 {
   std::string statements = context.get<std::string>("control-statements", "");
+  zut_trim(statements, "\r ");
   std::string idcams_output = "";
   std::string idcams_error = "";
   std::string formatted_statements = "";
   std::istringstream statements_stream(statements);
   std::string line;
+
+  if (statements.length() == 0)
+  {
+    context.error_stream() << "Error: No control statements provided." << std::endl;
+    return RTNCD_FAILURE;
+  }
   // idcams starts reading each line at index 1, so if the user hasn't prepended any
   // lines with a space, add one.
   while (std::getline(statements_stream, line))

@@ -33,3 +33,14 @@ export interface ToolSearchResponse extends common.CommandResponse {
      */
     data: string;
 }
+
+export interface ToolIdcamsRequest extends common.CommandRequest<"toolIdcams"> {
+    /**
+     * Control statements to send to IDCAMS.
+     */
+    controlStatements: string;
+}
+
+export interface ToolIdcamsResponse extends common.CommandResponse {
+    data: string;
+}

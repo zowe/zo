@@ -128,6 +128,7 @@ export abstract class RpcClientApi implements IRpcClient {
 
     public tool = {
         search: this.rpc<tool.ToolSearchRequest, tool.ToolSearchResponse>("toolSearch"),
+        idcams: this.rpc<tool.ToolIdcamsRequest, tool.ToolIdcamsResponse>("toolIdcams"),
     };
 
     public tso = {
