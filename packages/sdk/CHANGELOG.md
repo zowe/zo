@@ -6,6 +6,7 @@ Check [Keep a Changelog](http://keepachangelog.com/) for recommendations on how 
 
 ## Recent Changes
 
+- Added the `toolIdcams` RPC endpoint that allows the user to run any IDCAMS control statements. [#1269](https://github.com/zowe/zo/pull/1269)
 - Added additional error handling when parsing RPC responses. [#1264](https://github.com/zowe/zo/pull/1264)
 
 ## `1.2.1`
