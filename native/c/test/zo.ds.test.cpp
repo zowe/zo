@@ -953,13 +953,25 @@ void zo_ds_tests()
       });
       it("should fail if the data set doesn't exist", [&]() -> void
       {
-        std::string ds = _ds.back() + ".GHOST";
+        std::string ds = get_random_ds() + ".GHOST";
         std::string response;
         std::string command = zo_command + " data-set lm " + ds;
         int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).Not().ToBe(0);
-        Expect(response).ToContain("Error: Could not list members for '" + ds + "'");
+        Expect(response).ToContain("Unable to list the data set to determine if it is a PDS. Not found in any catalog");
       });
+      it("should fail if the data set is a sequential data set", [&]() -> void
+      {
+        _ds.push_back(get_random_ds());
+        std::string ds = _ds.back();
+        _create_ds(ds, "--dsorg PS");
+        std::string response;
+        std::string command = zo_command + " data-set lm " + ds;
+        int rc = execute_command_with_output(command, response);
+        ExpectWithContext(rc, response).Not().ToBe(0);
+        Expect(response).ToContain("Members can only be listed for partitioned data sets.");
+      });
+
       it("should list members matching a specific pattern", [&]() -> void
       {
         std::string ds = get_random_ds();

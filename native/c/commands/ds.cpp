@@ -573,6 +573,24 @@ int handle_data_set_list_members(InvocationContext &context)
   {
     zds.max_entries = max_entries;
   }
+  std::vector<ZDSEntry> entries;
+
+  rc = zds_list_data_sets(&zds, dsn, entries, true);
+  if (RTNCD_SUCCESS == rc || RTNCD_WARNING == rc && entries.size() == 1)
+  {
+    if (entries[0].dsorg.find("PO") == std::string::npos)
+    {
+      context.error_stream() << "Error: The specified data set is not a PDS or PDS-E. "
+                             << "Members can only be listed for partitioned data sets."
+                             << std::endl;
+      return RTNCD_FAILURE;
+    }
+  }
+  else
+  {
+    context.error_stream() << "Unable to list the data set to determine if it is a PDS. " << zds.diag.e_msg << std::endl;
+    return RTNCD_FAILURE;
+  }
   std::vector<ZDSMem> members;
   rc = zds_list_members(&zds, dsn, members, pattern, attributes);
 
