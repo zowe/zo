@@ -21,23 +21,17 @@
 #include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
-#include <climits>
 #include <cstring>
-#include <fstream>
-#include <iostream>
-#include <sstream>
 #include <string>
-#include <iomanip>
 #include <algorithm>
 #include "zds.hpp"
-#include "zdyn.h"
+#include <string_view>
 #include "zdstype.h"
 #include "zut.hpp"
 #include "iefzb4d2.h"
 #include "zdsm.h"
 #include <fcntl.h>
 #include "zbase64.h"
-#include "zdsm.h"
 #include "zamtypes.h"
 #include "zlogger.hpp"
 
@@ -4755,7 +4749,7 @@ static std::string_view find_alias_target(std::string_view output)
   return output.substr(start, it - (output.begin() + start));
 }
 
-int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::string &output, std::string &error)
+int zds_resolve_alias(const std::string &alias_dsn, std::string &target_dsn, std::string &output, std::string &error)
 {
   if (!validate_data_set_name(alias_dsn))
   {
@@ -4763,18 +4757,18 @@ int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::stri
     return RTNCD_FAILURE;
   }
 
-  std::transform(alias_dsn.begin(), alias_dsn.end(), alias_dsn.begin(), ::toupper);
+  std::string upper_case_alias_dsn = std::string(alias_dsn);
+  std::transform(upper_case_alias_dsn.begin(), upper_case_alias_dsn.end(), upper_case_alias_dsn.begin(), ::toupper);
   std::string idcams_output = "";
   // must prepend control statements with a space on each line's first character
-  // todo : move space prepending into idcams util?
-  std::string idcams_input = " LISTCAT -\n ENTRIES('" + alias_dsn + "') -\n ALL\n";
+  std::string idcams_input = " LISTCAT -\n ENTRIES('" + upper_case_alias_dsn + "') -\n ALL\n";
   std::string idcams_error = "";
   const std::string fail_msg = "Could not determine the target data set for the specified alias. Ensure the alias exists and is cataloged.\n";
   int rc = zds_idcams(idcams_input, idcams_output, idcams_error);
   if (rc != 0)
   {
-    ZLOG_ERROR("Error resolving data set alias '%s': %s\n%s", alias_dsn.c_str(), idcams_output.c_str(), idcams_error.c_str());
-    error += fail_msg + "IDCAMS failed. IDCAMS output:\n" + idcams_output + "\n";
+    ZLOG_ERROR("Error resolving data set alias '%s': %s\n%s", upper_case_alias_dsn.c_str(), idcams_output.c_str(), idcams_error.c_str());
+    error += fail_msg + "IDCAMS failed. IDCAMS output:\n" + idcams_output + "\n" + idcams_error + "\n";
     return RTNCD_FAILURE;
   }
 
@@ -4785,7 +4779,7 @@ int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::stri
   if (!target.empty())
   {
     target_dsn = std::string(target);
-    output += "Alias '" + alias_dsn + "' resolved to data set '" + target_dsn + "'\n";
+    output += "Alias '" + upper_case_alias_dsn + "' resolved to data set '" + target_dsn + "'\n";
   }
   else
   {
@@ -4794,5 +4788,5 @@ int zds_resolve_alias(std::string &alias_dsn, std::string &target_dsn, std::stri
     ZLOG_ERROR("Error locating target data set for alias in IDCAMS output:\n%s", idcams_output.c_str());
     rc = RTNCD_FAILURE;
   }
-  return RTNCD_SUCCESS;
+  return rc;
 }

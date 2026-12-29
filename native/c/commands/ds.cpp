@@ -577,40 +577,52 @@ int handle_data_set_list_members(InvocationContext &context)
 
   ZDS attrs_zds{};
   std::vector<ZDSEntry> entries;
-
+  bool get_attributes_failed = false;
   rc = zds_list_data_sets(&attrs_zds, dsn, entries, true);
   if (RTNCD_SUCCESS == rc && entries.size() == 1)
   {
-    if (entries[0].migrated)
+    if (entries[0].volser == ZDS_VOLSER_ALIAS)
     {
-      context.error_stream() << "Error: The data set '" << dsn << "' is migrated. "
-                             << "Recall the data set before attempting to list members." << std::endl;
-      return RTNCD_FAILURE;
-    }
-    if (entries[0].volser != ZDS_VOLSER_ALIAS)
-    {
-
-      // todo handle alias resolution
-    }
-    if (entries[0].dsorg == "")
-    {
-      context.error_stream() << "Unable to get the data set '" << dsn << "' attributes to determine if it is a PDS. "
-                             << attrs_zds.diag.e_msg << std::endl;
-      return RTNCD_FAILURE;
-    }
-
-    if (entries[0].dsorg.rfind(ZDS_DSORG_PO, 0) != 0)
-    {
-      context.error_stream() << "Error: The specified data set '" << dsn << "' is not a PDS or PDS-E. "
-                             << "Members can only be listed for partitioned data sets." << std::endl;
-      return RTNCD_FAILURE;
+      std::string target_dsn, idcams_output, idcams_error;
+      rc = zds_resolve_alias(dsn, target_dsn, idcams_output, idcams_error);
+      if (rc != 0)
+      {
+        context.error_stream() << "The specified data set '" << dsn << "' is an alias, but an error was encountered attempting to resolve it: "
+                               << idcams_error << std::endl;
+        return RTNCD_FAILURE;
+      }
+      entries.clear();
+      memset(&attrs_zds, 0, sizeof(attrs_zds));
+      rc = zds_list_data_sets(&attrs_zds, target_dsn, entries, true);
+      if (RTNCD_SUCCESS != rc || entries.size() != 1)
+      {
+        get_attributes_failed = true;
+      }
     }
   }
   else
   {
+    get_attributes_failed = true;
+  }
+
+  if (!get_attributes_failed && entries[0].migrated)
+  {
+    context.error_stream() << "Error: The data set '" << dsn << "' is migrated. "
+                           << "Recall the data set before attempting to list members." << std::endl;
+    return RTNCD_FAILURE;
+  }
+  if (get_attributes_failed || entries[0].dsorg.empty())
+  {
     context.error_stream() << "Unable to list the data set '" << dsn << "' to determine if it is a PDS. " << attrs_zds.diag.e_msg << std::endl;
     return RTNCD_FAILURE;
   }
+  if (entries[0].dsorg.rfind(ZDS_DSORG_PO, 0) != 0)
+  {
+    context.error_stream() << "Error: The specified data set '" << dsn << "' is not a PDS or PDS-E. "
+                           << "Members can only be listed for partitioned data sets." << std::endl;
+    return RTNCD_FAILURE;
+  }
+
   ZDS zds{};
   std::vector<ZDSMem> members;
   if (max_entries > 0)

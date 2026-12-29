@@ -41,11 +41,22 @@ void _create_ds(const std::string &ds_name, const std::string &ds_options = "")
   ExpectWithContext(rc, response).ToBe(0);
   Expect(response).ToContain("Data set created");
 }
+void _create_alias(const std::string &alias_name, const std::string &target, std::vector<std::string> &alias_list)
+{
+  std::string make_alias_output, make_alias_error;
+  int rc = zds_idcams(" DEFINE ALIAS (NAME(" + alias_name + ") -\n RELATE(" + target + "))\n", make_alias_output,
+                      make_alias_error);
+  ExpectWithContext(rc, "Failed to create alias with rc " + std::to_string(rc) +
+                            ". Idcams output/error:" + make_alias_output + "\n" + make_alias_error)
+      .ToBe(0);
 
+  alias_list.push_back(alias_name);
+}
 void zo_ds_tests()
 {
   std::vector<std::string> _ds;
   std::vector<std::string> created_aliases;
+
   describe("data-set", [&]() -> void
   {
     TEST_OPTIONS long_test_opts = {false, 60};
@@ -960,6 +971,31 @@ void zo_ds_tests()
         ExpectWithContext(rc, response).Not().ToBe(0);
         Expect(response).ToContain("Unable to list the data set '" + ds + "' to determine if it is a PDS. Not found in any catalog");
       });
+      it("should list members of an aliased data set", [&]() -> void
+      {
+        std::string ds = get_random_ds();
+        _ds.push_back(ds);
+        _create_ds(ds, "--dsorg PO --dirblk 2");
+
+        std::string response;
+        int rc = execute_command_with_output(zo_command + " data-set create-member '" + ds + "(ABC1)'", response);
+        ExpectWithContext(rc, response).ToBe(0);
+        rc = execute_command_with_output(zo_command + " data-set create-member '" + ds + "(ABC2)'", response);
+        ExpectWithContext(rc, response).ToBe(0);
+        rc = execute_command_with_output(zo_command + " data-set create-member '" + ds + "(XYZ1)'", response);
+        ExpectWithContext(rc, response).ToBe(0);
+
+        std::string alias_name = ds + ".ALIAS";
+        _create_alias(alias_name, ds, created_aliases);
+
+        std::string command = zo_command + " data-set lm " + alias_name + " --pattern \"ABC*\"";
+        rc = execute_command_with_output(command, response);
+
+        ExpectWithContext(rc, response).ToBe(0);
+        Expect(response).ToContain("ABC1");
+        Expect(response).ToContain("ABC2");
+        Expect(response).Not().ToContain("XYZ1");
+      });
       it("should fail if the data set is a sequential data set", [&]() -> void
       {
         _ds.push_back(get_random_ds());
@@ -971,7 +1007,22 @@ void zo_ds_tests()
         ExpectWithContext(rc, response).Not().ToBe(0);
         Expect(response).ToContain("Members can only be listed for partitioned data sets.");
       });
+      it("should fail if the data set is an alias to a physical sequential", [&]() -> void
+      {
+        std::string ds = get_random_ds();
+        _ds.push_back(ds);
+        _create_ds(ds, "--dsorg PS");
 
+        std::string alias_name = ds + ".ALIAS";
+        _create_alias(alias_name, ds, created_aliases);
+
+        std::string command = zo_command + " data-set lm " + alias_name;
+        std::string response;
+        int rc = execute_command_with_output(command, response);
+
+        ExpectWithContext(rc, response).Not().ToBe(0);
+        Expect(response).ToContain("Members can only be listed for partitioned data sets.");
+      });
       it("should list members matching a specific pattern", [&]() -> void
       {
         std::string ds = get_random_ds();
@@ -2159,20 +2210,11 @@ void zo_ds_tests()
         _create_ds(target, "--dsorg PS");
 
         std::string alias_name = get_random_ds() + ".ALIAS";
-        std::string makeAliasOutput;
-        std::string makeAliasError;
+        _create_alias(alias_name, target, created_aliases);
 
-        int rc = zds_idcams(" DEFINE ALIAS (NAME(" + alias_name + ") -\n RELATE(" + target + "))\n", makeAliasOutput,
-                            makeAliasError);
-
-        ExpectWithContext(rc, "Failed to create alias with rc " + std::to_string(rc) +
-                                  ". Idcams output/error:" + makeAliasOutput + "\n" + makeAliasError)
-            .ToBe(0);
-
-        created_aliases.push_back(alias_name);
         std::string response;
         std::string command = zo_command + " data-set resolve-alias " + alias_name;
-        rc = execute_command_with_output(command, response);
+        int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         Expect(response).ToContain("'" + target + "'");
       });
@@ -2183,20 +2225,12 @@ void zo_ds_tests()
         _create_ds(target, "--dsorg PO");
 
         std::string alias_name = get_random_ds() + ".ALIAS";
-        std::string makeAliasOutput;
-        std::string makeAliasError;
 
-        int rc = zds_idcams(" DEFINE ALIAS (NAME(" + alias_name + ") -\n RELATE(" + target + "))\n", makeAliasOutput,
-                            makeAliasError);
+        _create_alias(alias_name, target, created_aliases);
 
-        ExpectWithContext(rc, "Failed to create alias with rc " + std::to_string(rc) +
-                                  ". Idcams output/error:" + makeAliasOutput + "\n" + makeAliasError)
-            .ToBe(0);
-
-        created_aliases.push_back(alias_name);
         std::string response;
         std::string command = zo_command + " data-set resolve-alias " + alias_name;
-        rc = execute_command_with_output(command, response);
+        int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         Expect(response).ToContain("'" + target + "'");
       });
@@ -2207,19 +2241,11 @@ void zo_ds_tests()
         _create_ds(target, "--dsorg PO --dsntype LIBRARY --recfm F,B --dirblk 5");
 
         std::string alias_name = get_random_ds() + ".ALIAS";
-        std::string makeAliasOutput;
-        std::string makeAliasError;
+        _create_alias(alias_name, target, created_aliases);
 
-        int rc = zds_idcams(" DEFINE ALIAS (NAME(" + alias_name + ") -\n RELATE(" + target + "))\n", makeAliasOutput,
-                            makeAliasError);
-
-        ExpectWithContext(rc, "Failed to create alias with rc " + std::to_string(rc) +
-                                  ". Idcams output/error:" + makeAliasOutput + "\n" + makeAliasError)
-            .ToBe(0);
-        created_aliases.push_back(alias_name);
         std::string response;
         std::string command = zo_command + " data-set resolve-alias " + alias_name;
-        rc = execute_command_with_output(command, response);
+        int rc = execute_command_with_output(command, response);
         ExpectWithContext(rc, response).ToBe(0);
         Expect(response).ToContain("'" + target + "'");
       });
