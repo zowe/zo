@@ -4757,7 +4757,7 @@ int zds_resolve_alias(const std::string &alias_dsn, std::string &target_dsn, std
     return RTNCD_FAILURE;
   }
 
-  std::string upper_case_alias_dsn = std::string(alias_dsn);
+  auto upper_case_alias_dsn = std::string(alias_dsn);
   std::transform(upper_case_alias_dsn.begin(), upper_case_alias_dsn.end(), upper_case_alias_dsn.begin(), ::toupper);
   std::string idcams_output = "";
   // must prepend control statements with a space on each line's first character

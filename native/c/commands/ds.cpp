@@ -583,7 +583,9 @@ int handle_data_set_list_members(InvocationContext &context)
   {
     if (entries[0].volser == ZDS_VOLSER_ALIAS)
     {
-      std::string target_dsn, idcams_output, idcams_error;
+      std::string target_dsn;
+      std::string idcams_output;
+      std::string idcams_error;
       rc = zds_resolve_alias(dsn, target_dsn, idcams_output, idcams_error);
       if (rc != 0)
       {
