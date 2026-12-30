@@ -106,6 +106,15 @@ static int validate_jfcb_attributes(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
   return rc;
 }
 
+// Resource held by enq_resource(); lets the BPAM open skip a duplicate ENQ for the same data set/member.
+static RNAME held_rname = {0};
+static int has_held_rname = 0;
+
+static void build_spfedit_rname(RNAME *rname, const char *dsn, const char *member)
+{
+  rname->rlen = sprintf(rname->value, "%.44s%.8s", dsn, member);
+}
+
 static int enq_data_set(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
 {
   int rc = 0;
@@ -113,6 +122,13 @@ static int enq_data_set(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
   RNAME rname = {0};
   memcpy(qname.value, "SPFEDIT ", sizeof(qname.value));
   rname.rlen = sprintf(rname.value, "%.*s%.*s", sizeof(ioc->jfcb.jfcbdsnm), ioc->jfcb.jfcbdsnm, sizeof(ioc->jfcb.jfcbelnm), ioc->jfcb.jfcbelnm);
+
+  // Already held by the caller (etag validation + write window); it owns the DEQ
+  if (has_held_rname && held_rname.rlen == rname.rlen && 0 == memcmp(held_rname.value, rname.value, rname.rlen))
+  {
+    return 0;
+  }
+
   rc = enq(&qname, &rname);
 
   if (0 != rc)
@@ -126,6 +142,50 @@ static int enq_data_set(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
   ioc->has_enq = 1;
 
   return rc;
+}
+
+int enq_resource(ZDIAG *PTR32 diag, const char *PTR32 dsn, const char *PTR32 member)
+{
+  int rc = 0;
+  QNAME qname = {0};
+  RNAME rname = {0};
+  memcpy(qname.value, "SPFEDIT ", sizeof(qname.value));
+  build_spfedit_rname(&rname, dsn, member);
+
+  rc = enq(&qname, &rname);
+  if (0 != rc)
+  {
+    diag->service_rc = rc;
+    strcpy(diag->service_name, "ENQ");
+    ZDIAG_SET_MSG(diag, "Failed to ENQ data set: %.44s member: %.8s rc was: %d", dsn, member, rc);
+    diag->detail_rc = ZDS_RTNCD_ENQ_ERROR;
+    return RTNCD_FAILURE;
+  }
+
+  memcpy(&held_rname, &rname, sizeof(held_rname));
+  has_held_rname = 1;
+  return 0;
+}
+
+int deq_resource(ZDIAG *PTR32 diag, const char *PTR32 dsn, const char *PTR32 member)
+{
+  int rc = 0;
+  QNAME qname = {0};
+  RNAME rname = {0};
+  memcpy(qname.value, "SPFEDIT ", sizeof(qname.value));
+  build_spfedit_rname(&rname, dsn, member);
+
+  has_held_rname = 0;
+  rc = deq(&qname, &rname);
+  if (0 != rc)
+  {
+    diag->service_rc = rc;
+    strcpy(diag->service_name, "DEQ");
+    ZDIAG_SET_MSG(diag, "Failed to DEQ data set: %.44s member: %.8s rc was: %d", dsn, member, rc);
+    diag->detail_rc = ZDS_RTNCD_DEQ_ERROR;
+    return RTNCD_FAILURE;
+  }
+  return 0;
 }
 
 static int get_ucb(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)

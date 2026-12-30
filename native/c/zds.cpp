@@ -1516,6 +1516,52 @@ static std::string zds_get_base_dsn(const std::string &dsn)
 }
 
 /**
+ * Holds the SPFEDIT ENQ (data set + member) so etag validation and the write are atomic
+ * with respect to other writers. The BPAM open skips its own ENQ for the same resource.
+ */
+class SpfeditEnqGuard
+{
+  ZDS *zds_;
+  char dsn_[44];
+  char member_[8];
+  bool held_ = false;
+
+public:
+  SpfeditEnqGuard(ZDS *zds, const std::string &dsn)
+      : zds_(zds)
+  {
+    std::string base = zds_get_base_dsn(dsn);
+    std::string member;
+    if (zds_has_member(dsn))
+    {
+      const auto open_paren = dsn.find('(');
+      member = dsn.substr(open_paren + 1, dsn.find(')') - open_paren - 1);
+    }
+    zut_uppercase_pad_truncate(dsn_, base.c_str(), sizeof(dsn_));
+    zut_uppercase_pad_truncate(member_, member.c_str(), sizeof(member_));
+  }
+
+  int acquire()
+  {
+    const int rc = ZDSENQ(zds_, dsn_, member_);
+    held_ = (0 == rc);
+    return rc;
+  }
+
+  ~SpfeditEnqGuard()
+  {
+    if (held_)
+    {
+      DiagMsgGuard guard(&zds_->diag);
+      ZDSDEQ(zds_, dsn_, member_);
+    }
+  }
+
+  SpfeditEnqGuard(const SpfeditEnqGuard &) = delete;
+  SpfeditEnqGuard &operator=(const SpfeditEnqGuard &) = delete;
+};
+
+/**
  * Internal function to write to a sequential data set using fopen/fwrite
  */
 static int zds_write_sequential(ZDS *zds, const std::string &dsn, const std::string &data, const DscbAttributes &attrs)
@@ -1946,6 +1992,14 @@ int zds_write(const ZDSWriteOpts &opts, const std::string &data)
 
   const auto has_encoding = zds_use_codepage(zds);
 
+  // Hold the ENQ from etag validation through the write and new etag generation
+  SpfeditEnqGuard enq_guard(zds, dsn);
+  rc = enq_guard.acquire();
+  if (rc != RTNCD_SUCCESS)
+  {
+    return rc;
+  }
+
   rc = validate_etag_if_present(zds, dsn, has_encoding);
   if (rc != RTNCD_SUCCESS)
   {
@@ -2089,6 +2143,14 @@ int zds_write_streamed(const ZDSWriteOpts &opts, const std::string &pipe, size_t
   }
 
   const auto has_encoding = zds_use_codepage(zds);
+
+  // Hold the ENQ from etag validation through the write and new etag generation
+  SpfeditEnqGuard enq_guard(zds, dsn);
+  rc = enq_guard.acquire();
+  if (rc != RTNCD_SUCCESS)
+  {
+    return rc;
+  }
 
   rc = validate_etag_if_present(zds, dsn, has_encoding);
   if (rc != RTNCD_SUCCESS)

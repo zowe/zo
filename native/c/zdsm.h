@@ -36,6 +36,8 @@ extern "C"
   int ZDSWBPAM(ZDS *zds, IO_CTRL *ioc, const char *data, int *length);
   int ZDSCBPAM(ZDS *zds, IO_CTRL *ioc);
   int ZDSDMBR(ZDS *zds, IO_CTRL *ioc);
+  int ZDSENQ(ZDS *zds, const char *dsn, const char *member);
+  int ZDSDEQ(ZDS *zds, const char *dsn, const char *member);
   int ZDSOIVSM(ZDS *zds, IO_CTRL **ioc, const char *ddname);
   int ZDSRIVSM(ZDS *zds, IO_CTRL *ioc);
   int ZDSPIVSM(ZDS *zds, IO_CTRL *ioc);

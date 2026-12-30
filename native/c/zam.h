@@ -70,12 +70,16 @@ void read_dcb(IHADCB *, READ_PL *, char *) ATTRIBUTE(amode31);
 #pragma map(close_output_bpam, "CLSOBPAM")
 #pragma map(write_output_bpam, "WRTOBPAM")
 #pragma map(delete_member_bpam, "DELMBPAM")
+#pragma map(enq_resource, "ENQRSRC")
+#pragma map(deq_resource, "DEQRSRC")
 #endif
 
 int open_output_bpam(ZDIAG *PTR32, IO_CTRL * PTR32 * PTR32, const char *PTR32, int delete_only) ATTRIBUTE(amode31);
 int delete_member_bpam(ZDIAG *PTR32, IO_CTRL *PTR32) ATTRIBUTE(amode31);
 int write_output_bpam(ZDIAG *PTR32, IO_CTRL *PTR32, const char *PTR32, int length) ATTRIBUTE(amode31);
 int close_output_bpam(ZDIAG *PTR32, IO_CTRL *PTR32) ATTRIBUTE(amode31);
+int enq_resource(ZDIAG *PTR32, const char *PTR32 dsn, const char *PTR32 member) ATTRIBUTE(amode31);
+int deq_resource(ZDIAG *PTR32, const char *PTR32 dsn, const char *PTR32 member) ATTRIBUTE(amode31);
 
 #if defined(__IBM_METAL__)
 #pragma map(open_input_vsam, "OPNIVSAM")
