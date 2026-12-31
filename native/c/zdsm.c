@@ -315,6 +315,38 @@ int ZDSCBPAM(ZDS *zds, IO_CTRL *ioc)
   return rc;
 }
 
+#pragma prolog(ZDSENQ, " ZWEPROLG NEWDSA=(YES,24) ")
+#pragma epilog(ZDSENQ, " ZWEEPILG ")
+int ZDSENQ(ZDS *zds, const char *dsn, const char *member)
+{
+  int rc = 0;
+  ZDS zds31 = {0};
+  memcpy(&zds31, zds, sizeof(ZDS));
+  char dsn31[44] = {0};
+  char member31[8] = {0};
+  memcpy(dsn31, dsn, sizeof(dsn31));
+  memcpy(member31, member, sizeof(member31));
+  rc = enq_resource(&zds31.diag, dsn31, member31);
+  memcpy(zds, &zds31, sizeof(ZDS));
+  return rc;
+}
+
+#pragma prolog(ZDSDEQ, " ZWEPROLG NEWDSA=(YES,24) ")
+#pragma epilog(ZDSDEQ, " ZWEEPILG ")
+int ZDSDEQ(ZDS *zds, const char *dsn, const char *member)
+{
+  int rc = 0;
+  ZDS zds31 = {0};
+  memcpy(&zds31, zds, sizeof(ZDS));
+  char dsn31[44] = {0};
+  char member31[8] = {0};
+  memcpy(dsn31, dsn, sizeof(dsn31));
+  memcpy(member31, member, sizeof(member31));
+  rc = deq_resource(&zds31.diag, dsn31, member31);
+  memcpy(zds, &zds31, sizeof(ZDS));
+  return rc;
+}
+
 #pragma prolog(ZDSDMBR, " ZWEPROLG NEWDSA=(YES,24) ")
 #pragma epilog(ZDSDMBR, " ZWEEPILG ")
 int ZDSDMBR(ZDS *zds, IO_CTRL *ioc)
