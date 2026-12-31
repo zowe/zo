@@ -112,7 +112,6 @@ static int has_held_rname = 0;
 
 static void build_spfedit_rname(RNAME *rname, const char *dsn, const char *member)
 {
-  // dsn and member are always blank-padded to 44 and 8 bytes by the caller
   memcpy(rname->value, dsn, 44);
   memcpy(rname->value + 44, member, 8);
   rname->rlen = 44 + 8;
@@ -126,7 +125,6 @@ static int enq_data_set(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
   memcpy(qname.value, "SPFEDIT ", sizeof(qname.value));
   rname.rlen = sprintf(rname.value, "%.*s%.*s", sizeof(ioc->jfcb.jfcbdsnm), ioc->jfcb.jfcbdsnm, sizeof(ioc->jfcb.jfcbelnm), ioc->jfcb.jfcbelnm);
 
-  // Already held by the caller (etag validation + write window); it owns the DEQ
   if (has_held_rname && held_rname.rlen == rname.rlen && 0 == memcmp(held_rname.value, rname.value, rname.rlen))
   {
     return 0;
