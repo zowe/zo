@@ -1954,6 +1954,19 @@ static int validate_etag_if_present(ZDS *zds, const std::string &dsn, bool has_e
   return RTNCD_SUCCESS;
 }
 
+/**
+ * Acquire the data set lock, then validate the etag while holding it.
+ */
+static int lock_and_validate_etag(SpfeditEnqGuard &enq_guard, ZDS *zds, const std::string &dsn, bool has_encoding)
+{
+  const int rc = enq_guard.acquire();
+  if (rc != RTNCD_SUCCESS)
+  {
+    return rc;
+  }
+  return validate_etag_if_present(zds, dsn, has_encoding);
+}
+
 int zds_write(const ZDSWriteOpts &opts, const std::string &data)
 {
   const int vrc = zds_validate_write_opts(opts, "zds_write");
@@ -1994,13 +2007,7 @@ int zds_write(const ZDSWriteOpts &opts, const std::string &data)
 
   // Hold the ENQ from etag validation through the write and new etag generation
   SpfeditEnqGuard enq_guard(zds, dsn);
-  rc = enq_guard.acquire();
-  if (rc != RTNCD_SUCCESS)
-  {
-    return rc;
-  }
-
-  rc = validate_etag_if_present(zds, dsn, has_encoding);
+  rc = lock_and_validate_etag(enq_guard, zds, dsn, has_encoding);
   if (rc != RTNCD_SUCCESS)
   {
     return rc;
@@ -2146,13 +2153,7 @@ int zds_write_streamed(const ZDSWriteOpts &opts, const std::string &pipe, size_t
 
   // Hold the ENQ from etag validation through the write and new etag generation
   SpfeditEnqGuard enq_guard(zds, dsn);
-  rc = enq_guard.acquire();
-  if (rc != RTNCD_SUCCESS)
-  {
-    return rc;
-  }
-
-  rc = validate_etag_if_present(zds, dsn, has_encoding);
+  rc = lock_and_validate_etag(enq_guard, zds, dsn, has_encoding);
   if (rc != RTNCD_SUCCESS)
   {
     return rc;
