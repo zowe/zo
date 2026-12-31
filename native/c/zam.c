@@ -112,7 +112,10 @@ static int has_held_rname = 0;
 
 static void build_spfedit_rname(RNAME *rname, const char *dsn, const char *member)
 {
-  rname->rlen = sprintf(rname->value, "%.44s%.8s", dsn, member);
+  // dsn and member are always blank-padded to 44 and 8 bytes by the caller
+  memcpy(rname->value, dsn, 44);
+  memcpy(rname->value + 44, member, 8);
+  rname->rlen = 44 + 8;
 }
 
 static int enq_data_set(ZDIAG *PTR32 diag, IO_CTRL *PTR32 ioc)
