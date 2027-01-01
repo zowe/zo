@@ -70,13 +70,13 @@ jobs:
           ref: ${{ github.ref }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: lts/*
 
       - name: Setup JFrog CLI
         if: ${{ !inputs.dry-run }}
-        uses: jfrog/setup-jfrog-cli@4c2f06da03095113100534a16d58d8a252680949 # v5.3.5
+        uses: jfrog/setup-jfrog-cli@6675b0cafba62cbd35fa7ea400b8add57b450719 # v5.3.7
         env:
           JF_ENV_1: ${{ secrets.JF_ARTIFACTORY_TOKEN }}
 
@@ -147,7 +147,7 @@ jobs:
 
       - name: Run Octorelease
         if: ${{ env.TRAIN == 'Release' }}
-        uses: zowe-actions/octorelease@66d058b34b5148fba14601b9f425d035ebc9c59f # v1
+        uses: zowe-actions/octorelease@d6947f6031065766534aa9044433651a9142280d # v1
         env:
           ALLOW_MAJOR_VERSION: ${{ vars.ALLOW_MAJOR_VERSION }}
           GIT_COMMITTER_NAME: ${{ secrets.ZOWE_ROBOT_USER }}
